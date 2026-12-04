@@ -166,6 +166,7 @@ function getDateRange(period, customStart, customEnd) {
         case '7d': start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000); break;
         case '30d': start = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000); break;
         case 'this_month': start = new Date(now.getFullYear(), now.getMonth(), 1); break;
+        case 'last_month': return { start: new Date(now.getFullYear(), now.getMonth() - 1, 1), end: new Date(now.getFullYear(), now.getMonth(), 1) };
         case 'custom': start = customStart ? new Date(customStart) : new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
             return { start, end: customEnd ? new Date(customEnd) : now };
         default: start = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
@@ -204,8 +205,8 @@ router.get('/analytics/overview', auth, requireAdmin, async (req, res, next) => 
         const params = [start, end];
 
         const [visitors, sessions, pageViews, signUps, productViews, cartAdds, checkouts, orders, revenue] = await Promise.all([
-            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${baseQuery} AND event_name != 'page_view'`, params),
-            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${baseQuery}`, params),
+            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${baseQuery} AND anonymous_session_id <> ''`, params),
+            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${baseQuery} AND anonymous_session_id <> ''`, params),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${baseQuery} AND event_name = 'page_view'`, params),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${baseQuery} AND event_name = 'sign_up'`, params),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${baseQuery} AND event_name = 'product_view'`, params),
@@ -224,7 +225,7 @@ router.get('/analytics/overview', auth, requireAdmin, async (req, res, next) => 
         const prevBaseQuery = `WHERE created_at >= $1 AND created_at < $2 ${pageExclude}`;
 
         const [prevVisitors, prevOrders, prevRevenue, prevCartAdds, prevCheckouts, prevSignups, prevPageViews] = await Promise.all([
-            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${prevBaseQuery} AND event_name != 'page_view'`, prevParams),
+            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${prevBaseQuery} AND anonymous_session_id <> ''`, prevParams),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'order_created'`, prevParams),
             pool.query(PAID_REVENUE_SQL, [...prevParams, launchStart || new Date(0)]),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'add_to_cart'`, prevParams),
