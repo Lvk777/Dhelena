@@ -33,11 +33,16 @@ export default function Analytics() {
     const [customStart, setCustomStart] = useState('');
     const [customEnd, setCustomEnd] = useState('');
     const ready = period !== 'custom' || Boolean(customStart && customEnd && customStart <= customEnd);
-    const load = useCallback(async () => {
+    const load = useCallback(async (full) => {
         const params = period === 'custom'
             ? { period: 'custom', start: customStart, end: customEnd }
             : { period };
-        const [overview, sources, devices, pages, funnel, products, campaigns, customers, geo] = await Promise.all([
+        if (!full) {
+            const overview = await base44.custom.analyticsOverview(params);
+            if (!overview) throw new Error('Analytics overview unavailable');
+            return { overview };
+        }
+        const results = await Promise.allSettled([
             base44.custom.analyticsOverview(params),
             base44.custom.analyticsSources(params),
             base44.custom.analyticsDevices(params),
@@ -48,6 +53,8 @@ export default function Analytics() {
             base44.custom.analyticsCustomers(params),
             base44.custom.analyticsGeo(params),
         ]);
+        if (results.some(result => result.status === 'rejected')) throw new Error('Analytics details unavailable');
+        const [overview, sources, devices, pages, funnel, products, campaigns, customers, geo] = results.map(result => result.status === 'fulfilled' ? result.value : null);
         if (!overview) throw new Error('Analytics overview unavailable');
         return { overview, sources, devices, pages, funnel, products, campaigns, customers, geo };
     }, [period, customStart, customEnd]);
@@ -129,8 +136,8 @@ export default function Analytics() {
 
             <div className="flex flex-wrap items-center justify-between gap-3 mb-4 text-xs text-muted-foreground">
                 <div aria-live="polite">
-                    <span>{refreshing ? 'Atualizando dados…' : 'Atualização automática a cada 30 segundos'}</span>
-                    {snapshot && <span className="ml-2">· Última atualização: {snapshot.updatedAt.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</span>}
+                    <span>{refreshing ? 'Atualizando dados…' : 'Indicadores a cada 30 segundos · Detalhes a cada 2 minutos'}</span>
+                    {snapshot && <span className="ml-2">· Última atualização dos indicadores: {snapshot.updatedAt.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</span>}
                 </div>
                 <button type="button" onClick={refresh} disabled={!ready || refreshing}
                     className="inline-flex items-center gap-2 px-3 py-2 border border-border rounded text-foreground disabled:opacity-50"
