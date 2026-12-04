@@ -46,6 +46,10 @@ function parseUserAgent(ua) {
 const SOURCES = new Set(['google', 'instagram', 'facebook', 'tiktok', 'whatsapp', 'email', 'bing', 'direto']);
 const MEDIA = new Set(['organic', 'social', 'referral', 'email', 'cpc', 'paid', 'none']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Existing column stores the session key plus a browser key, both random.
+// Legacy rows retain their original session-based visitor estimate.
+const EVENT_SESSION_ID = /^s_[0-9a-f-]{36}(?:\.v_[0-9a-f-]{36})?$/i;
+const VISITOR_SQL = "COALESCE(NULLIF(split_part(anonymous_session_id, '.', 2), ''), NULLIF(anonymous_session_id, ''))";
 
 function normalizePage(page) {
     if (typeof page !== 'string') return null;
@@ -58,7 +62,7 @@ async function insertEvent(req, evt) {
     if (!evt || typeof evt !== 'object' || !ALLOWED_EVENTS.has(evt.event_name)) return false;
     const page = normalizePage(evt.page);
     const session = evt.session_id;
-    if (!page || typeof session !== 'string' || !/^s_[0-9a-f-]{36}$/i.test(session)) return false;
+    if (!page || typeof session !== 'string' || !EVENT_SESSION_ID.test(session)) return false;
     const productId = typeof evt.product_id === 'string' && UUID.test(evt.product_id) ? evt.product_id : null;
     const source = SOURCES.has(evt.utm_source) ? evt.utm_source : 'direto';
     const medium = MEDIA.has(evt.utm_medium) ? evt.utm_medium : 'none';
@@ -152,7 +156,7 @@ router.get('/analytics/overview', auth, requireAdmin, async (req, res, next) => 
         const params = [start, end];
 
         const [visitors, sessions, pageViews, signUps, productViews, cartAdds, checkouts, orders, revenue, convertedSessions] = await Promise.all([
-            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${baseQuery} AND anonymous_session_id <> ''`, params),
+            pool.query(`SELECT COUNT(DISTINCT ${VISITOR_SQL}) as cnt FROM analytics_events ${baseQuery}`, params),
             pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${baseQuery} AND anonymous_session_id <> ''`, params),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${baseQuery} AND event_name = 'page_view'`, params),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${baseQuery} AND event_name = 'sign_up'`, params),
@@ -172,14 +176,15 @@ router.get('/analytics/overview', auth, requireAdmin, async (req, res, next) => 
         const prevParams = [prevStart, prevEnd];
         const prevBaseQuery = `WHERE created_at >= $1 AND created_at < $2 ${pageExclude}`;
 
-        const [prevVisitors, prevOrders, prevRevenue, prevCartAdds, prevCheckouts, prevSignups, prevPageViews] = await Promise.all([
-            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${prevBaseQuery} AND anonymous_session_id <> ''`, prevParams),
+        const [prevVisitors, prevOrders, prevRevenue, prevCartAdds, prevCheckouts, prevSignups, prevPageViews, prevSessions] = await Promise.all([
+            pool.query(`SELECT COUNT(DISTINCT ${VISITOR_SQL}) as cnt FROM analytics_events ${prevBaseQuery}`, prevParams),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'order_created'`, prevParams),
             pool.query(PAID_REVENUE_SQL, [...prevParams, launchStart || new Date(0)]),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'add_to_cart'`, prevParams),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'begin_checkout'`, prevParams),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'sign_up'`, prevParams),
             pool.query(`SELECT COUNT(*) as cnt FROM analytics_events ${prevBaseQuery} AND event_name = 'page_view'`, prevParams),
+            pool.query(`SELECT COUNT(DISTINCT anonymous_session_id) as cnt FROM analytics_events ${prevBaseQuery} AND anonymous_session_id <> ''`, prevParams),
         ]);
 
         const visitorCount = parseInt(visitors.rows[0].cnt);
@@ -202,11 +207,11 @@ router.get('/analytics/overview', auth, requireAdmin, async (req, res, next) => 
             checkouts_started: checkoutCount,
             orders: orderCount,
             revenue: revenueVal,
-            conversion_rate: visitorCount > 0 ? ((parseInt(convertedSessions.rows[0].cnt) / visitorCount) * 100).toFixed(2) : '0.00',
+            conversion_rate: Number(sessions.rows[0].cnt) > 0 ? ((parseInt(convertedSessions.rows[0].cnt) / Number(sessions.rows[0].cnt)) * 100).toFixed(2) : '0.00',
             // Comparison with previous period
             comparison: {
                 visitors: { current: visitorCount, previous: prevVisitorCount, change: calcChange(visitorCount, prevVisitorCount) },
-                sessions: { current: parseInt(sessions.rows[0].cnt), previous: parseInt(prevVisitors.rows[0].cnt), change: calcChange(parseInt(sessions.rows[0].cnt), parseInt(prevVisitors.rows[0].cnt)) },
+                sessions: { current: parseInt(sessions.rows[0].cnt), previous: parseInt(prevSessions.rows[0].cnt), change: calcChange(parseInt(sessions.rows[0].cnt), parseInt(prevSessions.rows[0].cnt)) },
                 page_views: { current: parseInt(pageViews.rows[0].cnt), previous: parseInt(prevPageViews.rows[0].cnt), change: calcChange(parseInt(pageViews.rows[0].cnt), parseInt(prevPageViews.rows[0].cnt)) },
                 new_signups: { current: parseInt(signUps.rows[0].cnt), previous: parseInt(prevSignups.rows[0].cnt), change: calcChange(parseInt(signUps.rows[0].cnt), parseInt(prevSignups.rows[0].cnt)) },
                 cart_adds: { current: parseInt(cartAdds.rows[0].cnt), previous: parseInt(prevCartAdds.rows[0].cnt), change: calcChange(parseInt(cartAdds.rows[0].cnt), parseInt(prevCartAdds.rows[0].cnt)) },
@@ -224,7 +229,7 @@ router.get('/analytics/sources', auth, requireAdmin, async (req, res, next) => {
         const { period = '7d', start: customStart, end: customEnd } = req.query;
         const { start, end } = await getOperationalDateRange(period, customStart, customEnd);
         const { rows } = await pool.query(
-            `SELECT COALESCE(source, 'direto') as source, COUNT(DISTINCT anonymous_session_id) as visitors
+            `SELECT COALESCE(source, 'direto') as source, COUNT(DISTINCT ${VISITOR_SQL}) as visitors
              FROM analytics_events WHERE created_at >= $1 AND created_at < $2
              GROUP BY source ORDER BY visitors DESC`,
             [start, end]
@@ -239,7 +244,7 @@ router.get('/analytics/devices', auth, requireAdmin, async (req, res, next) => {
         const { period = '7d', start: customStart, end: customEnd } = req.query;
         const { start, end } = await getOperationalDateRange(period, customStart, customEnd);
         const { rows } = await pool.query(
-            `SELECT device_type, browser, os, COUNT(DISTINCT anonymous_session_id) as visitors
+            `SELECT device_type, browser, os, COUNT(DISTINCT ${VISITOR_SQL}) as visitors
              FROM analytics_events WHERE created_at >= $1 AND created_at < $2
              GROUP BY device_type, browser, os ORDER BY visitors DESC`,
             [start, end]
@@ -255,7 +260,7 @@ router.get('/analytics/pages', auth, requireAdmin, async (req, res, next) => {
         const { period = '7d', start: customStart, end: customEnd } = req.query;
         const { start, end } = await getOperationalDateRange(period, customStart, customEnd);
         const { rows } = await pool.query(
-            `SELECT page, COUNT(*) as views, COUNT(DISTINCT anonymous_session_id) as unique_visitors
+            `SELECT page, COUNT(*) as views, COUNT(DISTINCT ${VISITOR_SQL}) as unique_visitors
              FROM analytics_events
              WHERE created_at >= $1 AND created_at < $2 AND event_name = 'page_view'
                AND page NOT LIKE '/admin%'
@@ -359,7 +364,7 @@ router.get('/analytics/funnel', auth, requireAdmin, async (req, res, next) => {
         const { period = '7d', start: customStart, end: customEnd } = req.query;
         const { start, end } = await getOperationalDateRange(period, customStart, customEnd);
         const { rows } = await pool.query(
-            `SELECT event_name, COUNT(DISTINCT anonymous_session_id) as unique_users
+            `SELECT event_name, COUNT(DISTINCT ${VISITOR_SQL}) as unique_users
              FROM analytics_events WHERE created_at >= $1 AND created_at < $2
                AND event_name IN ('page_view','product_view','add_to_cart','begin_checkout','sign_up','order_created')
              GROUP BY event_name ORDER BY MIN(created_at)`,
