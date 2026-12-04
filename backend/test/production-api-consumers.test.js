@@ -14,7 +14,10 @@ test('Optional analytics is not activated by default and never includes auth que
     assert.ok(source.includes("VITE_ANALYTICS_ENABLED === 'true'"));
     assert.ok(source.includes('if (!ENABLED) return;'));
     assert.ok(!source.includes('page: window.location.pathname + window.location.search'));
-    assert.ok(source.includes('new URL(document.referrer).origin'));
+    assert.ok(source.includes('new URL(document.referrer).hostname'));
+    assert.ok(source.includes('if (!analyticsAllowed()) return;'));
+    assert.ok(!source.includes('referrer:'));
+    assert.ok(!source.includes('...data,'));
 });
 
 test('Public boutique pages do not invent business identity, legal terms or garment measurements', () => {
