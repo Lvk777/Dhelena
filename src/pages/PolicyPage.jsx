@@ -1,4 +1,5 @@
-import React from "react";
+import React, { useState } from "react";
+import { analyticsAllowed, setAnalyticsPreference, trackPageView } from "@/lib/analytics";
 import { useReveal } from "@/hooks/useReveal";
 import { usePublicSettings } from "@/context/PublicSettingsContext";
 import useSEO from "@/lib/useSEO";
@@ -63,6 +64,7 @@ function PolicyContent({ text }) {
 
 export default function PolicyPage({ slug }) {
     const config = POLICIES[slug];
+    const [measurementAllowed, setMeasurementAllowed] = useState(() => analyticsAllowed());
     const { settings, loading } = usePublicSettings();
     const { ref, visible } = useReveal();
 
@@ -101,6 +103,18 @@ export default function PolicyPage({ slug }) {
                             </div>
                         ) : (
                             <PolicyContent text={content} />
+                        )}
+                        {slug === "politica-de-privacidade" && import.meta.env.VITE_ANALYTICS_ENABLED === "true" && (
+                            <div className="mt-10 space-y-4 text-foreground/85 leading-[1.9] text-[15px]">
+                                <h2 className="font-heading text-xl">Medição de audiência</h2>
+                                <p>Utilizamos estatísticas próprias para entender o uso da loja e melhorar a navegação. A medição utiliza um identificador temporário de sessão, páginas públicas visitadas, interações, origem de acesso e informações gerais do dispositivo. Não usamos esses eventos para publicidade personalizada nem enviamos os eventos a plataformas de anúncios. Você pode desativar a medição neste navegador sem prejudicar suas compras. Respeitamos os sinais de privacidade do navegador.</p>
+                                <button type="button" className="underline" onClick={() => {
+                                    setAnalyticsPreference(!measurementAllowed);
+                                    setMeasurementAllowed(analyticsAllowed());
+                                    if (analyticsAllowed()) trackPageView();
+                                }}>{measurementAllowed ? "Desativar medição de audiência" : "Permitir medição de audiência"}</button>
+                                <p>Preferência atual: {measurementAllowed ? "medição permitida" : "medição desativada"}.</p>
+                            </div>
                         )}
                     </div>
                 </div>
