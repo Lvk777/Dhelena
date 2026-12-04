@@ -13,7 +13,7 @@ let disabledForPage = false;
 let ephemeralSessionId;
 
 export function analyticsAllowed() {
-    if (!ENABLED || disabledForPage || navigator.globalPrivacyControl === true || navigator.doNotTrack === '1') return false;
+    if (!ENABLED || disabledForPage || Reflect.get(navigator, 'globalPrivacyControl') === true || navigator.doNotTrack === '1') return false;
     try { return localStorage.getItem(PREFERENCE_KEY) !== '1'; } catch { return false; }
 }
 
@@ -91,6 +91,7 @@ function flush() {
 }
 
 export function track(eventName, data = {}) {
+    if (!ENABLED) return;
     if (!analyticsAllowed()) return;
     const page = publicPage(window.location.pathname);
     if (!page) return;
