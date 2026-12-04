@@ -44,11 +44,13 @@ function flush() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ events }),
+        keepalive: true,
     }).catch(() => {});
 }
 
 export function track(eventName, data = {}) {
     if (!ENABLED) return;
+    if (/^\/(admin|login|api|preview|health)(\/|$)/.test(window.location.pathname)) return;
     if (!ALLOWED_EVENTS.includes(eventName)) return;
 
     const utm = parseUTM();
@@ -63,6 +65,7 @@ export function track(eventName, data = {}) {
     // Batch events — flush every 3 seconds or immediately if 10+ events
     if (queue.length >= 10) {
         clearTimeout(flushTimer);
+        flushTimer = null;
         flush();
     } else if (!flushTimer) {
         flushTimer = setTimeout(() => { flushTimer = null; flush(); }, 3000);
