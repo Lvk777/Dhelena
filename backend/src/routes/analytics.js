@@ -2,7 +2,6 @@ import { Router } from 'express';
 import { pool } from '../config/db.js';
 import { auth, requireAdmin } from '../middleware.js';
 import { analyticsLimiter } from '../middleware/rateLimiters.js';
-import { logSecurityEvent } from '../middleware/securityLog.js';
 import { parseOperationalStart } from '../services/launchSummary.js';
 
 const router = Router();
@@ -43,88 +42,35 @@ function parseUserAgent(ua) {
     return { device_type, browser, os };
 }
 
-// ─── Helper: parse UTM and referrer ──────────────────────────────
-function parseSource(req) {
-    const { utm_source, utm_medium, utm_campaign, referrer } = req.body;
-    let source = utm_source || null;
-    let medium = utm_medium || null;
-    let campaign = utm_campaign || null;
-    let ref = referrer || req.headers.referer || null;
+// Keep public analytics ingestion limited to storefront measurement fields.
+const SOURCES = new Set(['google', 'instagram', 'facebook', 'tiktok', 'whatsapp', 'email', 'bing', 'direto']);
+const MEDIA = new Set(['organic', 'social', 'referral', 'email', 'cpc', 'paid', 'none']);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-    // Try to detect source from referrer if no UTM
-    if (!source && ref) {
-        try {
-            const url = new URL(ref);
-            const host = url.hostname.replace(/^www\./, '');
-
-            // Classify internal/self-referrals as Direct
-            const appHost = (req.headers.host || '').split(':')[0].replace(/^www\./, '');
-            const isInternal = host === appHost
-                || host.includes('localhost')
-                || host.includes('base44')
-                || host.includes('preview')
-                || host.includes('railway')
-                || host.includes('vercel')
-                || host.includes('netlify');
-
-            if (isInternal) {
-                source = 'direto';
-                medium = 'internal';
-            } else if (host.includes('google')) { source = 'google'; if (!medium) medium = 'organic'; }
-            else if (host.includes('instagram')) { source = 'instagram'; if (!medium) medium = 'social'; }
-            else if (host.includes('facebook') || host.includes('fb.com')) { source = 'facebook'; if (!medium) medium = 'social'; }
-            else if (host.includes('tiktok')) { source = 'tiktok'; if (!medium) medium = 'social'; }
-            else if (host.includes('wa.me') || host.includes('whatsapp')) { source = 'whatsapp'; if (!medium) medium = 'referral'; }
-            else source = host;
-        } catch { /* not a URL */ }
-    }
-
-    // If still no source, it's direct traffic
-    if (!source) {
-        source = 'direto';
-        medium = 'none';
-    }
-
-    return { source, medium, campaign, referrer: ref };
+function normalizePage(page) {
+    if (typeof page !== 'string') return null;
+    if (page === '/' || /^\\/(loja|novidades|sacola|sobre|contato|colecoes|favoritos|monte-seu-look|checkout|cadastro|trocas-e-devolucoes|politica-de-privacidade|termos-de-uso|politica-de-entrega)\\/?$/.test(page)) return page;
+    if (/^\\/produto\\/[a-zA-Z0-9-]{1,100}\\/?$/.test(page)) return page;
+    return null;
 }
 
-// ─── Helper: insert a single analytics event ───────────────────
 async function insertEvent(req, evt) {
-    const { event_name, page, product_id, session_id, utm_source, utm_medium, utm_campaign, referrer } = evt;
-
-    if (!event_name || !ALLOWED_EVENTS.has(event_name)) {
-        logSecurityEvent(req, 'suspicious_request', { reason: 'invalid_analytics_event', event_name });
-        return false;
-    }
-
-    const safePage = (page || '').slice(0, 512);
-    const safeProductId = product_id || null;
-    const safeSessionId = (session_id || '').slice(0, 128);
-
+    if (!evt || typeof evt !== 'object' || !ALLOWED_EVENTS.has(evt.event_name)) return false;
+    const page = normalizePage(evt.page);
+    const session = evt.session_id;
+    if (!page || typeof session !== 'string' || !/^s_[0-9a-f-]{36}$/i.test(session)) return false;
+    const productId = typeof evt.product_id === 'string' && UUID.test(evt.product_id) ? evt.product_id : null;
+    const source = SOURCES.has(evt.utm_source) ? evt.utm_source : 'direto';
+    const medium = MEDIA.has(evt.utm_medium) ? evt.utm_medium : 'none';
+    const campaign = typeof evt.utm_campaign === 'string' && /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(evt.utm_campaign) ? evt.utm_campaign : null;
     const ua = parseUserAgent(req.headers['user-agent']);
-    // Prefer per-event UTM/referrer, fall back to request-level parse
-    let source = utm_source || null;
-    let medium = utm_medium || null;
-    let campaign = utm_campaign || null;
-    let ref = referrer || null;
-    if (!source && !ref) {
-        const parsed = parseSource(req);
-        source = parsed.source;
-        medium = parsed.medium;
-        campaign = parsed.campaign;
-        ref = parsed.referrer;
-    }
 
     await pool.query(
         `INSERT INTO analytics_events
-            (anonymous_session_id, user_id, event_name, page, product_id,
-             source, medium, campaign, referrer, device_type, browser, os)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
-        [
-            safeSessionId, req.user?.id || null, event_name, safePage, safeProductId,
-            source, medium, campaign, (ref || '').slice(0, 512),
-            ua.device_type, ua.browser, ua.os,
-        ]
+            (anonymous_session_id, event_name, page, product_id,
+             source, medium, campaign, device_type, browser, os)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+        [session, evt.event_name, page, productId, source, medium, campaign, ua.device_type, ua.browser, ua.os]
     );
     return true;
 }
@@ -133,7 +79,7 @@ async function insertEvent(req, evt) {
 // Accepts either a single event object or a batch: { events: [...] }
 router.post('/analytics/events', analyticsLimiter, async (req, res, next) => {
     try {
-        const events = req.body.events || [req.body];
+        const events = req.body?.events || [req.body];
 
         if (!Array.isArray(events) || events.length === 0) {
             return res.status(400).json({ error: 'Nenhum evento enviado' });
@@ -142,11 +88,12 @@ router.post('/analytics/events', analyticsLimiter, async (req, res, next) => {
         // Cap batch size to prevent abuse
         const batch = events.slice(0, 20);
 
+        let accepted = 0;
         for (const evt of batch) {
-            await insertEvent(req, evt);
+            if (await insertEvent(req, evt)) accepted++;
         }
-
-        res.status(201).json({ ok: true });
+        if (!accepted) return res.status(400).json({ error: 'Nenhum evento válido' });
+        res.status(201).json({ ok: true, accepted });
     } catch (err) { next(err); }
 });
 
