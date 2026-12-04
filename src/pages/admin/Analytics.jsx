@@ -100,7 +100,7 @@ export default function Analytics() {
 
     // KPI cards data
     const kpiCards = [
-        { icon: Users, label: 'Visitantes', value: formatNumber(overview?.visitors || 0), change: cmp.visitors?.change },
+        { icon: Users, label: 'Visitantes únicos', value: formatNumber(overview?.visitors || 0), change: cmp.visitors?.change },
         { icon: Eye, label: 'Sessões', value: formatNumber(overview?.sessions || 0), change: cmp.sessions?.change },
         { icon: Eye, label: 'Page Views', value: formatNumber(overview?.page_views || 0), change: cmp.page_views?.change },
         { icon: Users, label: 'Clientes Novos', value: formatNumber(overview?.new_signups || 0), change: cmp.new_signups?.change },
@@ -108,7 +108,7 @@ export default function Analytics() {
         { icon: Package, label: 'Checkouts', value: formatNumber(overview?.checkouts_started || 0), change: cmp.checkouts?.change },
         { icon: Package, label: 'Pedidos', value: formatNumber(overview?.orders || 0), change: cmp.orders?.change },
         { icon: DollarSign, label: 'Receita', value: formatCurrency(overview?.revenue || 0), change: cmp.revenue?.change },
-        { icon: Percent, label: 'Conversão', value: `${overview?.conversion_rate || '0.00'}%` },
+        { icon: Percent, label: 'Conversão por sessão', value: `${overview?.conversion_rate || '0.00'}%` },
     ];
 
     // Devices
@@ -176,6 +176,7 @@ export default function Analytics() {
                 </div>
             )}
 
+            <p className="text-xs text-muted-foreground mb-3">Visitantes únicos são navegadores identificados no período; sessões reiniciam após 30 minutos sem atividade. Registros anteriores à atualização usam a estimativa por sessão. Um visitante pode aparecer em mais de uma origem.</p>
             {/* KPI Cards */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
                 {kpiCards.map((kpi, i) => (
