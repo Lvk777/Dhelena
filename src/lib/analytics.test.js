@@ -30,7 +30,29 @@ describe('first-party visitor measurement', () => {
         expect(payload.events).toHaveLength(1);
         expect(payload.events[0]).toMatchObject({ event_name: 'page_view', page: '/' });
         expect(payload.events[0].session_id).toMatch(/^s_/);
-        expect(payload.events[0].session_id).toBe(sessionStorage.getItem('dh_session_id'));
+        const session = JSON.parse(localStorage.getItem('dh_analytics_session_v2'));
+        const visitor = JSON.parse(localStorage.getItem('dh_analytics_visitor_v2'));
+        expect(payload.events[0].session_id).toBe('s_' + session.id + '.v_' + visitor.id);
+    });
+
+    it('shares identity across fresh tabs and separates later sessions', async () => {
+        const first = await import('./analytics.js');
+        first.trackPageView();
+        await vi.advanceTimersByTimeAsync(3000);
+        const id = JSON.parse(fetch.mock.calls[0][1].body).events[0].session_id;
+        sessionStorage.clear();
+        vi.resetModules();
+        const second = await import('./analytics.js');
+        second.trackPageView();
+        await vi.advanceTimersByTimeAsync(3000);
+        const next = JSON.parse(fetch.mock.calls[1][1].body).events[0].session_id;
+        expect(next).toBe(id);
+        await vi.advanceTimersByTimeAsync(30 * 60 * 1000);
+        second.track('page_view');
+        await vi.advanceTimersByTimeAsync(3000);
+        const later = JSON.parse(fetch.mock.calls[2][1].body).events[0].session_id;
+        expect(later.split('.')[0]).not.toBe(id.split('.')[0]);
+        expect(later.split('.')[1]).toBe(id.split('.')[1]);
     });
 
     it('does not send internal routes or events after opting out', async () => {
@@ -42,6 +64,8 @@ describe('first-party visitor measurement', () => {
         setAnalyticsPreference(false);
         await vi.advanceTimersByTimeAsync(3000);
         expect(fetch).not.toHaveBeenCalled();
+        expect(localStorage.getItem('dh_analytics_session_v2')).toBeNull();
+        expect(localStorage.getItem('dh_analytics_visitor_v2')).toBeNull();
     });
 
     it('continues delivering after an immediate ten-event batch', async () => {
