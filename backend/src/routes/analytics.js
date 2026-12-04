@@ -49,8 +49,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function normalizePage(page) {
     if (typeof page !== 'string') return null;
-    if (page === '/' || /^\\/(loja|novidades|sacola|sobre|contato|colecoes|favoritos|monte-seu-look|checkout|cadastro|trocas-e-devolucoes|politica-de-privacidade|termos-de-uso|politica-de-entrega)\\/?$/.test(page)) return page;
-    if (/^\\/produto\\/[a-zA-Z0-9-]{1,100}\\/?$/.test(page)) return page;
+    if (page === '/' || /^\/(loja|novidades|sacola|sobre|contato|colecoes|favoritos|monte-seu-look|checkout|cadastro|trocas-e-devolucoes|politica-de-privacidade|termos-de-uso|politica-de-entrega)\/?$/.test(page)) return page;
+    if (/^\/produto\/[a-zA-Z0-9-]{1,100}\/?$/.test(page)) return page;
     return null;
 }
 
