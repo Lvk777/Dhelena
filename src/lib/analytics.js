@@ -7,10 +7,14 @@ const API_BASE = resolveApiBase(import.meta.env.VITE_API_URL, import.meta.env.PR
 // No new collection is activated by publishing this preparation sprint.
 const ENABLED = import.meta.env.VITE_ANALYTICS_ENABLED === 'true';
 
-const SESSION_KEY = 'dh_session_id';
+const SESSION_KEY = 'dh_analytics_session_v2';
+const VISITOR_KEY = 'dh_analytics_visitor_v2';
+const SESSION_TIMEOUT = 30 * 60 * 1000;
+const VISITOR_LIFETIME = 90 * 24 * 60 * 60 * 1000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PREFERENCE_KEY = 'dh_analytics_disabled';
 let disabledForPage = false;
-let ephemeralSessionId;
+
 
 export function analyticsAllowed() {
     if (!ENABLED || disabledForPage || Reflect.get(navigator, 'globalPrivacyControl') === true || navigator.doNotTrack === '1') return false;
@@ -24,8 +28,12 @@ export function setAnalyticsPreference(allowed) {
         queue = [];
         clearTimeout(flushTimer);
         flushTimer = null;
-        ephemeralSessionId = undefined;
-        try { sessionStorage.removeItem(SESSION_KEY); } catch { /* storage blocked */ }
+        lastPath = null;
+        try {
+            localStorage.removeItem(SESSION_KEY);
+            localStorage.removeItem(VISITOR_KEY);
+            sessionStorage.removeItem('dh_session_id');
+        } catch { /* storage blocked */ }
     }
 }
 
@@ -39,17 +47,33 @@ const ALLOWED_EVENTS = [
     'favorite', 'begin_checkout', 'sign_up', 'login', 'order_created', 'search',
 ];
 
+function readRecord(key) {
+    try { return JSON.parse(localStorage.getItem(key) || 'null'); }
+    catch { return null; }
+}
+
+// Share identifiers across tabs on this origin. A session rotates after inactivity,
+// whereas the random browser identifier expires after 90 days.
 function getSessionId() {
+    const now = Date.now();
     try {
-        let id = sessionStorage.getItem(SESSION_KEY);
-        if (!id) {
-            id = 's_' + crypto.randomUUID();
-            sessionStorage.setItem(SESSION_KEY, id);
+        let visitor = readRecord(VISITOR_KEY);
+        if (!visitor || !UUID.test(visitor.id) || !Number.isFinite(visitor.expiresAt) || visitor.expiresAt <= now) {
+            visitor = { id: crypto.randomUUID(), expiresAt: now + VISITOR_LIFETIME };
+            localStorage.setItem(VISITOR_KEY, JSON.stringify(visitor));
         }
-        return id;
+        let session = readRecord(SESSION_KEY);
+        if (!session || !UUID.test(session.id) || session.visitor !== visitor.id ||
+            !Number.isFinite(session.lastActivity) || session.lastActivity > now ||
+            now - session.lastActivity >= SESSION_TIMEOUT) {
+            session = { id: crypto.randomUUID(), visitor: visitor.id, lastActivity: now };
+        }
+        session.lastActivity = now;
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+        return 's_' + session.id + '.v_' + visitor.id;
     } catch {
-        ephemeralSessionId ||= 's_' + crypto.randomUUID();
-        return ephemeralSessionId;
+        // Do not substitute fingerprinting or IP tracking when storage is unavailable.
+        return null;
     }
 }
 
@@ -97,10 +121,12 @@ export function track(eventName, data = {}) {
     if (!page) return;
     if (!ALLOWED_EVENTS.includes(eventName)) return;
 
+    const sessionId = getSessionId();
+    if (!sessionId) return;
     const utm = parseUTM();
     queue.push({
         event_name: eventName,
-        session_id: getSessionId(),
+        session_id: sessionId,
         page,
         ...utm,
         ...(typeof data.product_id === 'string' && /^[0-9a-f-]{36}$/i.test(data.product_id) ? { product_id: data.product_id } : {}),
