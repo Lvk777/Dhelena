@@ -5,6 +5,7 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import * as Dialog from "@radix-ui/react-dialog";
+import { PhysicalSaleForm, PhysicalSalesHistory } from "@/components/admin/PhysicalSalePanel";
 
 const blank = () => ({ id: crypto.randomUUID(), full_name: "", email: "", phone: "" });
 
@@ -20,6 +21,8 @@ export default function Customers() {
     const [saving, setSaving] = useState(false);
     const [formError, setFormError] = useState("");
     const [notice, setNotice] = useState("");
+    const [saleCustomer, setSaleCustomer] = useState(null);
+    const [historyTarget, setHistoryTarget] = useState(null);
     const busy = useRef(false);
     const sequence = useRef(0);
 
@@ -94,9 +97,9 @@ export default function Customers() {
                     <h1 className="font-heading text-2xl tracking-[0.03em] mb-2">Clientes</h1>
                     <p className="text-xs text-muted-foreground">Cadastros da loja e clientes presenciais. Consulte o <Link to="/admin/pedidos" className="underline">histórico de pedidos</Link> separadamente.</p>
                 </div>
-                <Button onClick={begin} disabled={!available || loading || saving} className="rounded-none">
+                <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={() => setHistoryTarget({ customer: null })}>Vendas presenciais</Button><Button onClick={begin} disabled={!available || loading || saving} className="rounded-none">
                     <Plus className="h-4 w-4" /> Novo cliente
-                </Button>
+                </Button></div>
             </div>
             <div className="flex flex-wrap items-center gap-3 mb-4">
                 <div className="relative flex-1 min-w-[180px]">
@@ -125,12 +128,18 @@ export default function Customers() {
                                     <p className="min-w-0 break-words text-muted-foreground">{u.email || "Sem e-mail"}</p>
                                     <p className="text-muted-foreground font-numeric">{u.phone || "Sem telefone"}</p>
                                     <p className="text-xs text-muted-foreground font-numeric">{u.created_date ? new Date(u.created_date).toLocaleDateString("pt-BR") : "—"}</p>
+                                <div className="flex flex-wrap gap-2 sm:col-span-full"><Button size="sm" variant="outline" onClick={() => setSaleCustomer(u)}>Registrar venda</Button><Button size="sm" variant="ghost" onClick={() => setHistoryTarget({ customer: u })}>Histórico presencial</Button></div>
                                 </div>
                             ))}
                         </div>
                     )}
                 </>
             )}
+            {saleCustomer && <PhysicalSaleForm customer={saleCustomer} close={() => setSaleCustomer(null)} onSaved={() => {
+                setNotice("Venda presencial registrada e estoque atualizado.");
+                setHistoryTarget({ customer: saleCustomer }); setSaleCustomer(null);
+            }} />}
+            {historyTarget && <PhysicalSalesHistory customer={historyTarget.customer} close={() => setHistoryTarget(null)} />}
             <Dialog.Root open={open} onOpenChange={value => { if (!busy.current) setOpen(value); }}>
                 <Dialog.Portal>
                 <Dialog.Overlay className="fixed inset-0 z-50 bg-black/60" />

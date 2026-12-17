@@ -26,6 +26,15 @@ export async function withStockSummary(products, db = pool) {
          WHERE r.product_id = ANY($1::uuid[]) AND r.status IN ('active', 'sold')
          GROUP BY r.product_id, r.color_id, r.size, r.status`,
         [products.map(product => product.id)]);
+    // Older databases can still start before the additive migration is applied.
+    const hasPhysicalSales = (await db.query("SELECT to_regclass('public.physical_sale_items') AS relation")).rows[0]?.relation;
+    if (hasPhysicalSales) {
+        const physical = await db.query(`SELECT i.product_id,i.color_id,i.size,'sold'::text AS status,SUM(i.quantity)::integer AS quantity
+            FROM public.physical_sale_items i JOIN public.physical_sales s ON s.id=i.sale_id
+            WHERE s.cancelled_at IS NULL AND i.product_id=ANY($1::uuid[])
+            GROUP BY i.product_id,i.color_id,i.size`, [products.map(product => product.id)]);
+        rows.push(...physical.rows);
+    }
     const byProduct = new Map();
     for (const row of rows) {
         const summary = byProduct.get(row.product_id) || { reserved: 0, sold: 0, variants: {}, soldVariants: {} };
