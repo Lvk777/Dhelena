@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useCallback } from "react";
-import { Users, Eye, ShoppingCart, TrendingUp, TrendingDown, Package, DollarSign, Percent, Monitor, Smartphone, Tablet, Calendar } from "lucide-react";
+import React, { useState, useCallback } from "react";
+import { Users, Eye, ShoppingCart, TrendingUp, TrendingDown, Package, DollarSign, Percent, Monitor, Smartphone, Tablet, Calendar, RefreshCw } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, ResponsiveContainer, Tooltip, PieChart, Pie, Cell, LineChart, Line, CartesianGrid } from "recharts";
 import { base44 } from "@/api/base44Client";
+import { useAnalyticsRefresh } from "@/lib/useAnalyticsRefresh";
 
 const COLORS = ['hsl(44 69% 54%)', 'hsl(340 52% 62%)', 'hsl(280 40% 55%)', 'hsl(200 60% 55%)', 'hsl(140 50% 50%)', 'hsl(20 70% 55%)'];
 
@@ -31,76 +32,44 @@ export default function Analytics() {
     const [period, setPeriod] = useState('7d');
     const [customStart, setCustomStart] = useState('');
     const [customEnd, setCustomEnd] = useState('');
-    const [overview, setOverview] = useState(null);
-    const [sources, setSources] = useState([]);
-    const [devices, setDevices] = useState([]);
-    const [pages, setPages] = useState([]);
-    const [funnel, setFunnel] = useState([]);
-    const [products, setProducts] = useState({ most_viewed: [], most_added_to_cart: [] });
-    const [campaigns, setCampaigns] = useState([]);
-    const [customers, setCustomers] = useState(null);
-    const [geo, setGeo] = useState({ top_cities: [], top_states: [], top_countries: [] });
-    const [loading, setLoading] = useState(true);
-
-    const fetchData = useCallback(async () => {
-        if (period === 'custom' && (!customStart || !customEnd)) return;
-        setLoading(true);
-        try {
-            const params = period === 'custom'
-                ? { period: 'custom', start: customStart, end: customEnd }
-                : { period };
-
-            const [ov, src, dev, pg, fn, pr, cmp, cust, g] = await Promise.all([
-                base44.custom.analyticsOverview(params).catch(() => null),
-                base44.custom.analyticsSources(params).catch(() => []),
-                base44.custom.analyticsDevices(params).catch(() => []),
-                base44.custom.analyticsPages(params).catch(() => []),
-                base44.custom.analyticsFunnel(params).catch(() => []),
-                base44.custom.analyticsProducts(params).catch(() => ({ most_viewed: [], most_added_to_cart: [] })),
-                base44.custom.analyticsCampaigns(params).catch(() => []),
-                base44.custom.analyticsCustomers(params).catch(() => null),
-                base44.custom.analyticsGeo(params).catch(() => ({ top_cities: [], top_states: [], top_countries: [] })),
-            ]);
-            setOverview(ov);
-            setSources(src || []);
-            setDevices(dev || []);
-            setPages(pg || []);
-            setFunnel(fn || []);
-            setProducts(pr || { most_viewed: [], most_added_to_cart: [] });
-            setCampaigns(cmp || []);
-            setCustomers(cust);
-            setGeo(g || { top_cities: [], top_states: [], top_countries: [] });
-        } catch (e) {
-            console.error('Analytics error:', e);
-        } finally {
-            setLoading(false);
+    const ready = period !== 'custom' || Boolean(customStart && customEnd && customStart <= customEnd);
+    const load = useCallback(async (full) => {
+        const params = period === 'custom'
+            ? { period: 'custom', start: customStart, end: customEnd }
+            : { period };
+        if (!full) {
+            const overview = await base44.custom.analyticsOverview(params);
+            if (!overview) throw new Error('Analytics overview unavailable');
+            return { overview };
         }
+        const results = await Promise.allSettled([
+            base44.custom.analyticsOverview(params),
+            base44.custom.analyticsSources(params),
+            base44.custom.analyticsDevices(params),
+            base44.custom.analyticsPages(params),
+            base44.custom.analyticsFunnel(params),
+            base44.custom.analyticsProducts(params),
+            base44.custom.analyticsCampaigns(params),
+            base44.custom.analyticsCustomers(params),
+            base44.custom.analyticsGeo(params),
+        ]);
+        if (results.some(result => result.status === 'rejected')) throw new Error('Analytics details unavailable');
+        const [overview, sources, devices, pages, funnel, products, campaigns, customers, geo] = results.map(result => result.status === 'fulfilled' ? result.value : null);
+        if (!overview) throw new Error('Analytics overview unavailable');
+        return { overview, sources, devices, pages, funnel, products, campaigns, customers, geo };
     }, [period, customStart, customEnd]);
 
-    useEffect(() => { fetchData(); }, [fetchData]);
-
-    if (loading) return <div className="h-64 bg-background animate-pulse rounded-lg" />;
-
-    if (!overview || (overview.visitors === 0 && overview.sessions === 0 && overview.orders === 0)) {
-        return (
-            <div>
-                <h1 className="font-heading text-2xl tracking-[0.03em] mb-6">Analytics</h1>
-                <div className="flex flex-col items-center justify-center py-20 text-center">
-                    <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
-                        <TrendingUp className="w-8 h-8 text-muted-foreground" strokeWidth={1.5} />
-                    </div>
-                    <p className="text-sm font-medium text-foreground">Sem dados de analytics ainda</p>
-                    <p className="text-xs text-muted-foreground mt-1">Os dados de visitantes e pedidos aparecerão aqui conforme a loja receber tráfego.</p>
-                </div>
-            </div>
-        );
-    }
+    const { snapshot, refreshing, error, refresh } = useAnalyticsRefresh(load, ready);
+    const { overview = null, sources = [], devices = [], pages = [], funnel = [],
+        products = { most_viewed: [], most_added_to_cart: [] }, campaigns = [], customers = null,
+        geo = { top_cities: [], top_states: [], top_countries: [] } } = snapshot?.data || {};
+    const hasData = overview && (overview.visitors > 0 || overview.sessions > 0 || overview.orders > 0 || Number(overview.revenue) !== 0);
 
     const cmp = overview?.comparison || {};
 
     // KPI cards data
     const kpiCards = [
-        { icon: Users, label: 'Visitantes', value: formatNumber(overview?.visitors || 0), change: cmp.visitors?.change },
+        { icon: Users, label: 'Visitantes únicos', value: formatNumber(overview?.visitors || 0), change: cmp.visitors?.change },
         { icon: Eye, label: 'Sessões', value: formatNumber(overview?.sessions || 0), change: cmp.sessions?.change },
         { icon: Eye, label: 'Page Views', value: formatNumber(overview?.page_views || 0), change: cmp.page_views?.change },
         { icon: Users, label: 'Clientes Novos', value: formatNumber(overview?.new_signups || 0), change: cmp.new_signups?.change },
@@ -108,7 +77,7 @@ export default function Analytics() {
         { icon: Package, label: 'Checkouts', value: formatNumber(overview?.checkouts_started || 0), change: cmp.checkouts?.change },
         { icon: Package, label: 'Pedidos', value: formatNumber(overview?.orders || 0), change: cmp.orders?.change },
         { icon: DollarSign, label: 'Receita', value: formatCurrency(overview?.revenue || 0), change: cmp.revenue?.change },
-        { icon: Percent, label: 'Conversão', value: `${overview?.conversion_rate || '0.00'}%` },
+        { icon: Percent, label: 'Conversão por sessão', value: `${overview?.conversion_rate || '0.00'}%` },
     ];
 
     // Devices
@@ -165,17 +134,43 @@ export default function Analytics() {
                 </div>
             </div>
 
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4 text-xs text-muted-foreground">
+                <div aria-live="polite">
+                    <span>{refreshing ? 'Atualizando dados…' : 'Indicadores a cada 30 segundos · Detalhes a cada 2 minutos'}</span>
+                    {snapshot && <span className="ml-2">· Última atualização dos indicadores: {snapshot.updatedAt.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo' })}</span>}
+                </div>
+                <button type="button" onClick={refresh} disabled={!ready || refreshing}
+                    className="inline-flex items-center gap-2 px-3 py-2 border border-border rounded text-foreground disabled:opacity-50"
+                    aria-label="Atualizar Analytics agora">
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+                    Atualizar agora
+                </button>
+            </div>
+            {error && <p role="status" className="text-xs text-error-ink mb-4">Não foi possível atualizar. {snapshot ? 'Os últimos dados disponíveis foram mantidos. ' : ''}Tente novamente ou aguarde a próxima consulta.</p>}
+
             {/* Custom date pickers */}
             {period === 'custom' && (
-                <div className="flex items-center gap-3 mb-6 p-3 bg-background border border-border rounded-lg">
+                <div className="flex items-center gap-3 mb-6 p-3 bg-background text-foreground border border-border rounded-lg">
                     <Calendar className="w-4 h-4 text-muted-foreground" />
-                    <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className="px-3 py-1.5 text-sm bg-transparent border border-border rounded focus:outline-none focus:border-accent" />
+                    <input type="date" value={customStart} onChange={e => setCustomStart(e.target.value)} className="admin-field w-auto px-3 py-1.5 rounded" />
                     <span className="text-muted-foreground">até</span>
-                    <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className="px-3 py-1.5 text-sm bg-transparent border border-border rounded focus:outline-none focus:border-accent" />
-                    <button onClick={fetchData} disabled={!customStart || !customEnd} className="btn-gold text-xs ml-2">Aplicar</button>
+                    <input type="date" value={customEnd} onChange={e => setCustomEnd(e.target.value)} className="admin-field w-auto px-3 py-1.5 rounded" />
+                    <button onClick={refresh} disabled={!ready || refreshing} className="btn-gold text-xs ml-2">Aplicar</button>
                 </div>
             )}
 
+            {!ready ? (
+                <p className="text-sm text-muted-foreground py-8 text-center">Selecione um período válido.</p>
+            ) : !snapshot && !error ? (
+                <div aria-label="Carregando Analytics" className="h-64 bg-muted animate-pulse rounded-lg" />
+            ) : !snapshot ? null : !hasData ? (
+                <div className="flex flex-col items-center justify-center py-20 text-center">
+                    <TrendingUp className="w-8 h-8 text-muted-foreground mb-4" strokeWidth={1.5} />
+                    <p className="text-sm font-medium text-foreground">Sem dados de analytics neste período</p>
+                    <p className="text-xs text-muted-foreground mt-1">Os dados aparecerão conforme a loja receber tráfego.</p>
+                </div>
+            ) : (<>
+            <p className="text-xs text-muted-foreground mb-3">Visitantes únicos são navegadores identificados no período; sessões reiniciam após 30 minutos sem atividade. Registros anteriores à atualização usam a estimativa por sessão. Um visitante pode aparecer em mais de uma origem.</p>
             {/* KPI Cards */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 mb-6">
                 {kpiCards.map((kpi, i) => (
@@ -186,7 +181,7 @@ export default function Analytics() {
             {/* Funnel + Sources */}
             <div className="grid lg:grid-cols-2 gap-4 mb-6">
                 {/* Funnel */}
-                <div className="bg-background border border-border rounded-lg p-5">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Funil de Conversão</h2>
                     {funnelData.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-8 text-center">Sem dados suficientes.</p>
@@ -219,7 +214,7 @@ export default function Analytics() {
                 </div>
 
                 {/* Traffic Sources */}
-                <div className="bg-background border border-border rounded-lg p-5">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Origem do Tráfego</h2>
                     {sourceData.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-8 text-center">Sem dados.</p>
@@ -247,7 +242,7 @@ export default function Analytics() {
 
             {/* Campaigns */}
             {campaigns.length > 0 && (
-                <div className="bg-background border border-border rounded-lg p-5 mb-6">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5 mb-6">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Desempenho por Campanha</h2>
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm">
@@ -272,7 +267,7 @@ export default function Analytics() {
                                         <td className="py-2.5 px-4 text-xs font-numeric text-right">{c.add_to_cart}</td>
                                         <td className="py-2.5 px-4 text-xs font-numeric text-right">{c.checkouts}</td>
                                         <td className="py-2.5 px-4 text-xs font-numeric text-right">{c.orders}</td>
-                                        <td className="py-2.5 px-4 text-xs font-numeric text-right">{formatCurrency(c.revenue)}</td>
+                                        <td className="py-2.5 px-4 text-xs font-numeric text-right" title="Pedidos sem vínculo persistido de campanha">{c.revenue == null ? '—' : formatCurrency(c.revenue)}</td>
                                         <td className="py-2.5 pl-4 text-xs font-numeric text-right">{c.conversion}%</td>
                                     </tr>
                                 ))}
@@ -284,7 +279,7 @@ export default function Analytics() {
 
             {/* Pages + Products */}
             <div className="grid lg:grid-cols-2 gap-4 mb-6">
-                <div className="bg-background border border-border rounded-lg p-5">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Páginas Mais Visitadas</h2>
                     {pages.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-8 text-center">Sem dados.</p>
@@ -300,7 +295,7 @@ export default function Analytics() {
                     )}
                 </div>
 
-                <div className="bg-background border border-border rounded-lg p-5">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Produtos Populares</h2>
                     {products.most_viewed.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-8 text-center">Sem dados.</p>
@@ -319,7 +314,7 @@ export default function Analytics() {
 
             {/* Customers */}
             {customers && (
-                <div className="bg-background border border-border rounded-lg p-5 mb-6">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5 mb-6">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Clientes</h2>
                     <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 mb-4">
                         <MiniStat label="Total" value={formatNumber(customers.total_customers)} />
@@ -345,7 +340,7 @@ export default function Analytics() {
 
             {/* Devices + Browsers */}
             <div className="grid lg:grid-cols-2 gap-4">
-                <div className="bg-background border border-border rounded-lg p-5">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Dispositivos</h2>
                     {deviceData.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-8 text-center">Sem dados.</p>
@@ -373,7 +368,7 @@ export default function Analytics() {
                     )}
                 </div>
 
-                <div className="bg-background border border-border rounded-lg p-5">
+                <div className="bg-background text-foreground border border-border rounded-lg p-5">
                     <h2 className="text-[11px] uppercase tracking-[0.24em] text-muted-foreground mb-4">Browsers</h2>
                     {browserData.length === 0 ? (
                         <p className="text-sm text-muted-foreground py-8 text-center">Sem dados.</p>
@@ -389,18 +384,19 @@ export default function Analytics() {
                     )}
                 </div>
             </div>
+            </>)}
         </div>
     );
 }
 
-function KPICard({ icon: Icon, label, value, change }) {
+function KPICard({ icon: Icon, label, value, change = undefined }) {
     const isPositive = change && parseFloat(change) >= 0;
     return (
-        <div className="bg-background border border-border rounded-lg p-4">
+        <div className="bg-background text-foreground border border-border rounded-lg p-4">
             <div className="flex items-center justify-between mb-2">
-                <Icon className="w-4 h-4 text-[hsl(var(--gold))]" strokeWidth={1.25} />
+                <Icon className="w-4 h-4 text-gold-ink" strokeWidth={1.25} />
                 {change && (
-                    <span className={`text-[10px] font-medium flex items-center gap-0.5 ${isPositive ? 'text-accent' : 'text-destructive'}`}>
+                    <span className={`text-[10px] font-medium flex items-center gap-0.5 ${isPositive ? 'text-gold-ink' : 'text-error-ink'}`}>
                         {isPositive ? <TrendingUp className="w-3 h-3" /> : <TrendingDown className="w-3 h-3" />}
                         {isPositive ? '+' : ''}{change}%
                     </span>

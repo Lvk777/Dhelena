@@ -9,6 +9,7 @@ const ORIGIN_LABELS = {
     ajuste_manual: "Ajuste manual",
     devolucao: "Devolução",
     outro: "Outro",
+    sale: "Venda", cancel: "Cancelamento", adjust: "Ajuste", return: "Devolução",
 };
 
 export default function StockMovementHistory({ open, onClose, productId }) {
@@ -30,7 +31,7 @@ export default function StockMovementHistory({ open, onClose, productId }) {
             open={open}
             onClose={onClose}
             title="Histórico de movimentações"
-            subtitle="Registro completo de entradas, saídas e ajustes"
+            subtitle="Movimentos de vendas presenciais, legados e ajustes; reservas online aparecem nos totais de Estoque"
             size="xl"
             icon={History}
             footer={<button onClick={onClose} className="btn-ghost">Fechar</button>}
@@ -64,8 +65,9 @@ export default function StockMovementHistory({ open, onClose, productId }) {
                         </thead>
                         <tbody className="divide-y divide-border">
                             {movements.map((m) => {
-                                const isPositive = m.change > 0;
-                                const isNeutral = m.change === 0;
+                                const change = m.change ?? ((m.new_stock ?? 0) - (m.previous_stock ?? 0));
+                                const isPositive = change > 0;
+                                const isNeutral = change === 0;
                                 return (
                                     <tr key={m.id} className="hover:bg-muted/30 transition-colors">
                                         <td className="py-2.5 px-3 text-muted-foreground whitespace-nowrap font-numeric text-xs">
@@ -73,19 +75,19 @@ export default function StockMovementHistory({ open, onClose, productId }) {
                                         </td>
                                         <td className="py-2.5 px-3 font-medium truncate max-w-[160px]">{m.product_name}</td>
                                         <td className="py-2.5 px-3 hidden md:table-cell text-muted-foreground font-numeric">{m.sku || "—"}</td>
-                                        <td className="py-2.5 px-3 hidden lg:table-cell text-muted-foreground">{m.color_name || "—"}</td>
+                                        <td className="py-2.5 px-3 hidden lg:table-cell text-muted-foreground">{m.color_name || m.color_id || "—"}</td>
                                         <td className="py-2.5 px-3 text-muted-foreground">{m.size || "—"}</td>
-                                        <td className="py-2.5 px-3 text-right font-numeric text-muted-foreground">{m.previous_qty ?? 0}</td>
+                                        <td className="py-2.5 px-3 text-right font-numeric text-muted-foreground">{m.previous_qty ?? m.previous_stock ?? 0}</td>
                                         <td className="py-2.5 px-3 text-center">
-                                            <span className={`inline-flex items-center gap-0.5 font-numeric text-xs px-1.5 py-0.5 rounded ${isNeutral ? "bg-muted text-muted-foreground" : isPositive ? "bg-accent/10 text-accent" : "bg-destructive/10 text-destructive"}`}>
+                                            <span className={`inline-flex items-center gap-0.5 font-numeric text-xs px-1.5 py-0.5 rounded ${isNeutral ? "bg-muted text-muted-foreground" : isPositive ? "bg-accent/10 text-gold-ink" : "bg-destructive/10 text-error-ink"}`}>
                                                 {isNeutral ? <Equal className="w-3 h-3" strokeWidth={2} /> : isPositive ? <ArrowUp className="w-3 h-3" strokeWidth={2} /> : <ArrowDown className="w-3 h-3" strokeWidth={2} />}
-                                                {isPositive ? "+" : ""}{m.change}
+                                                {isPositive ? "+" : ""}{change}
                                             </span>
                                         </td>
-                                        <td className="py-2.5 px-3 text-right font-numeric font-medium">{m.new_qty ?? 0}</td>
+                                        <td className="py-2.5 px-3 text-right font-numeric font-medium">{m.new_qty ?? m.new_stock ?? 0}</td>
                                         <td className="py-2.5 px-3 hidden md:table-cell text-muted-foreground text-xs truncate max-w-[140px]">{m.reason || "—"}</td>
                                         <td className="py-2.5 px-3 hidden lg:table-cell">
-                                            <span className="text-[10px] uppercase tracking-[0.1em] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">{ORIGIN_LABELS[m.origin] || m.origin}</span>
+                                            <span className="text-[10px] uppercase tracking-[0.1em] px-1.5 py-0.5 rounded bg-muted text-muted-foreground">{ORIGIN_LABELS[m.origin || m.type] || m.origin || m.type}</span>
                                         </td>
                                         <td className="py-2.5 px-3 hidden lg:table-cell text-muted-foreground text-xs truncate max-w-[120px]">{m.admin_email || "—"}</td>
                                     </tr>
