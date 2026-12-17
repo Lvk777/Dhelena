@@ -112,5 +112,34 @@ try {
     }
     assert.deepEqual((await db.query('SELECT * FROM orders')).rows, history);
     pass('maintenance blocks customer payment creation/change before provider calls and preserves historical orders');
+    // Test the isolated contact table using real PostgreSQL privileges and data.
+    const beforeContacts = (await db.query('SELECT * FROM profiles ORDER BY id')).rows;
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+        await db.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='${role}') THEN CREATE ROLE ${role}; END IF; END $$`);
+        await db.query(`ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO ${role}`);
+    }
+    const contactSql = await fs.readFile(new URL('../migrations/027_manual_customers.sql', import.meta.url), 'utf8');
+    await db.query(contactSql);
+    await db.query(contactSql);
+    const { createManualCustomer, listManualCustomers } = await import('../src/services/manualCustomers.js');
+    const manual = { id: crypto.randomUUID(), full_name: 'Synthetic contact', email: 'physical@example.test', phone: '(11) 99999-1234' };
+    const saved = await Promise.all(Array.from({ length: 4 }, () => createManualCustomer(db, manual, owner.id)));
+    assert.equal(saved.filter(item => item.created).length, 1);
+    assert.equal((await listManualCustomers(db)).length, 1);
+    await assert.rejects(createManualCustomer(db, { ...manual, id: crypto.randomUUID() }, owner.id), { status: 409 });
+    await assert.rejects(createManualCustomer(db, { ...manual, id: crypto.randomUUID(), email: other.email }, owner.id), { status: 409 });
+    assert.deepEqual((await db.query('SELECT * FROM profiles ORDER BY id')).rows, beforeContacts);
+    assert.deepEqual((await db.query('SELECT * FROM orders')).rows, history);
+    assert.equal((await db.query("SELECT relrowsecurity FROM pg_class WHERE oid='public.manual_customers'::regclass")).rows[0].relrowsecurity, true);
+    for (const role of ['anon', 'authenticated', 'service_role']) {
+        for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) {
+            assert.equal((await db.query("SELECT has_table_privilege($1,'public.manual_customers',$2) AS allowed", [role, privilege])).rows[0].allowed, false);
+        }
+    }
+    const laterOnline = await ensureSupabaseProfile(db, { id: crypto.randomUUID(), email: manual.email, email_confirmed_at: 'confirmed' });
+    assert.notEqual(laterOnline.id, manual.id);
+    assert.equal(laterOnline.role, 'customer');
+    assert.equal((await listManualCustomers(db)).length, 1);
+    pass('manual contacts use private table, idempotent inserts, separate Auth identities and preserve orders/profiles');
     console.log('Auth PostgreSQL rehearsal: ' + checks + ' checks passed; synthetic data only');
 } finally { if (server) await new Promise(resolve => server.close(resolve)); await db.end(); await pool.end(); }

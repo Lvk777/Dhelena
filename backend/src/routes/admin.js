@@ -5,6 +5,7 @@ import { notificationSchemaReady, transactionalEmailCutover } from '../services/
 import { orderEmailReadiness } from '../services/orderEmail.js';
 import { readAdminAccess, changeAdminAccess } from '../services/adminAccess.js';
 import { readLaunchSummary } from '../services/launchSummary.js';
+import { listManualCustomers, createManualCustomer } from '../services/manualCustomers.js';
 
 const router = Router();
 router.get('/admin/launch-summary', auth, requireAdmin, async (req, res, next) => {
@@ -34,6 +35,21 @@ router.get('/users', auth, requireAdmin, async (req, res, next) => {
         );
         res.json(rows);
     } catch (err) { next(err); }
+});
+
+// Offline contacts are deliberately separate from authenticated accounts.
+router.get('/admin/manual-customers', auth, requireAdmin, async (_req, res, next) => {
+    try {
+        res.set('Cache-Control', 'no-store');
+        res.json(await listManualCustomers(pool));
+    } catch (error) { next(error); }
+});
+router.post('/admin/manual-customers', auth, requireAdmin, async (req, res, next) => {
+    try {
+        res.set('Cache-Control', 'no-store');
+        const result = await createManualCustomer(pool, req.body, req.user.id);
+        res.status(result.created ? 201 : 200).json(result.customer);
+    } catch (error) { next(error); }
 });
 
 // GET /api/audit-logs — list (admin)

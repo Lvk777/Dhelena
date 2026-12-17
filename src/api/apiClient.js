@@ -85,6 +85,7 @@ const ENTITY_MAP = {
     StockMovement: 'stock-movements',
     AuditLog: 'audit-logs',
     User: 'users',
+    ManualCustomer: 'admin/manual-customers',
     NotificationLog: 'notifications',
     SizeGuide: 'size-guides',
     LookPromotion: 'look-promotions',
