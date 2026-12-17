@@ -488,6 +488,9 @@ const entities = /** @type {Record<string, ReturnType<typeof makeEntity>>} */ (n
 // ─── Custom analytics endpoints ───────────────────────────────────
 const custom = {
     launchSummary: () => apiFetch('/admin/launch-summary'),
+    physicalSales: ({ customerId = '', customerType = '', page = 1 } = {}) => apiFetch('/admin/physical-sales?' + new URLSearchParams({ page: String(page), ...(customerId ? { customer_id: customerId, customer_type: customerType } : {}) })),
+    createPhysicalSale: data => apiFetch('/admin/physical-sales', { method: 'POST', body: JSON.stringify(data) }),
+    cancelPhysicalSale: (id, data) => apiFetch('/admin/physical-sales/' + encodeURIComponent(id) + '/cancel', { method: 'POST', body: JSON.stringify(data) }),
     readAdminAccess: () => apiFetch('/admin/access'),
     changeAdminAccess: (id, grant) => apiFetch(`/admin/access/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ grant }) }),
     submitContact: data => apiFetch('/contact', { method: 'POST', body: JSON.stringify(data) }),

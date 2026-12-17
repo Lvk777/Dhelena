@@ -141,5 +141,51 @@ try {
     assert.equal(laterOnline.role, 'customer');
     assert.equal((await listManualCustomers(db)).length, 1);
     pass('manual contacts use private table, idempotent inserts, separate Auth identities and preserve orders/profiles');
+    // Physical sales use the shared stock, never online orders or payment provider calls.
+    await db.query("ALTER TABLE products ADD COLUMN IF NOT EXISTS historical_only boolean NOT NULL DEFAULT false");
+    const physicalSql = await fs.readFile(new URL('../migrations/028_physical_sales.sql', import.meta.url), 'utf8');
+    await db.query(physicalSql); await db.query(physicalSql);
+    const { createPhysicalSale, cancelPhysicalSale, listPhysicalSales } = await import('../src/services/physicalSales.js');
+    const insertProduct = async (name, stock) => (await db.query(
+        "INSERT INTO products(name,price,status,colors,sizes) VALUES($1,10,'published',$2,$3) RETURNING id",
+        [name, JSON.stringify([{ id:'green',name:'Verde',stock:{P:stock} }]), JSON.stringify(['P'])])).rows[0].id;
+    const p1 = await insertProduct('Synthetic physical', 1);
+    const p2 = await insertProduct('Synthetic second', 0);
+    const variant = productId => ({ productId,colorId:'green',size:'P',qty:1,expected_unit_cents:1000 });
+    const sale = { id:crypto.randomUUID(),customer_type:'manual',customer_id:manual.id,payment_method:'pix',payment_received:true,
+        discount_cents:100,expected_total_cents:900,items:[variant(p1)] };
+    const stock = async id => (await db.query('SELECT colors,sold_count FROM products WHERE id=$1',[id])).rows[0];
+    await assert.rejects(createPhysicalSale(db,{...sale,items:[variant(p1),variant(p2)],expected_total_cents:1900},owner.id),{status:409});
+    assert.equal((await stock(p1)).colors[0].stock.P,1);
+    assert.equal((await listPhysicalSales(db,{})).count,0);
+    const competing = [sale,{...sale,id:crypto.randomUUID()}];
+    const results = await Promise.allSettled(competing.map(body => createPhysicalSale(db,body,owner.id)));
+    assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+    assert.equal(results.find(r=>r.status==='rejected').reason.status,409);
+    const winner = competing[results.findIndex(r=>r.status==='fulfilled')];
+    const duplicate = await createPhysicalSale(db,winner,owner.id);
+    assert.equal(duplicate.created,false);
+    assert.equal((await stock(p1)).colors[0].stock.P,0);
+    assert.equal((await stock(p1)).sold_count,1);
+    assert.equal((await listPhysicalSales(db,{customer_id:manual.id,customer_type:'manual'})).confirmed,1);
+    const refund = {reason:'Synthetic return',restore_stock:true,refund_confirmed:true};
+    await cancelPhysicalSale(db,winner.id,refund,owner.id);
+    assert.equal((await cancelPhysicalSale(db,winner.id,refund,owner.id)).cancelled,false);
+    assert.equal((await stock(p1)).colors[0].stock.P,1);
+    const soldAgain = await createPhysicalSale(db,{...sale,id:crypto.randomUUID(),customer_type:'online',customer_id:other.id},owner.id);
+    await cancelPhysicalSale(db,soldAgain.sale.id,{...refund,restore_stock:false},owner.id);
+    assert.equal((await stock(p1)).colors[0].stock.P,0);
+    assert.equal((await stock(p1)).sold_count,0);
+    assert.equal(Number((await listPhysicalSales(db,{})).revenue_cents),0);
+    assert.equal((await db.query("SELECT count(*)::integer AS n FROM stock_movements WHERE product_id=$1",[p1])).rows[0].n,3);
+    assert.deepEqual((await db.query('SELECT * FROM orders')).rows,history);
+    for (const table of ['physical_sales','physical_sale_items']) {
+        assert.equal((await db.query('SELECT relrowsecurity FROM pg_class WHERE oid=$1::regclass',['public.'+table])).rows[0].relrowsecurity,true);
+        for (const role of ['anon','authenticated','service_role']) for (const privilege of ['SELECT','INSERT','UPDATE','DELETE'])
+            assert.equal((await db.query('SELECT has_table_privilege($1,$2,$3) AS allowed',[role,'public.'+table,privilege])).rows[0].allowed,false);
+    }
+    response = await fetch(base+'/api/admin/physical-sales',{headers}); assert.equal(response.status,403);
+    response = await fetch(base+'/api/admin/physical-sales',{headers,method:'POST',body:JSON.stringify(sale)}); assert.equal(response.status,403);
+    pass('physical sales share stock, rollback on shortage, prevent duplicate and concurrent sales, cancel with or without restock, protect private history');
     console.log('Auth PostgreSQL rehearsal: ' + checks + ' checks passed; synthetic data only');
 } finally { if (server) await new Promise(resolve => server.close(resolve)); await db.end(); await pool.end(); }

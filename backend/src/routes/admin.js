@@ -6,6 +6,7 @@ import { orderEmailReadiness } from '../services/orderEmail.js';
 import { readAdminAccess, changeAdminAccess } from '../services/adminAccess.js';
 import { readLaunchSummary } from '../services/launchSummary.js';
 import { listManualCustomers, createManualCustomer } from '../services/manualCustomers.js';
+import { listPhysicalSales, createPhysicalSale, cancelPhysicalSale } from '../services/physicalSales.js';
 
 const router = Router();
 router.get('/admin/launch-summary', auth, requireAdmin, async (req, res, next) => {
@@ -50,6 +51,20 @@ router.post('/admin/manual-customers', auth, requireAdmin, async (req, res, next
         const result = await createManualCustomer(pool, req.body, req.user.id);
         res.status(result.created ? 201 : 200).json(result.customer);
     } catch (error) { next(error); }
+});
+
+// Recorded payments outside the site; no provider or fulfillment calls.
+router.get('/admin/physical-sales', auth, requireAdmin, async (req, res, next) => {
+    try { res.set('Cache-Control','no-store'); res.json(await listPhysicalSales(pool,req.query)); }
+    catch (err) { next(err); }
+});
+router.post('/admin/physical-sales', auth, requireAdmin, async (req, res, next) => {
+    try { res.set('Cache-Control','no-store'); const result=await createPhysicalSale(pool,req.body,req.user.id); res.status(result.created?201:200).json(result.sale); }
+    catch (err) { next(err); }
+});
+router.post('/admin/physical-sales/:id/cancel', auth, requireAdmin, async (req, res, next) => {
+    try { res.set('Cache-Control','no-store'); res.json((await cancelPhysicalSale(pool,req.params.id,req.body,req.user.id)).sale); }
+    catch (err) { next(err); }
 });
 
 // GET /api/audit-logs — list (admin)
