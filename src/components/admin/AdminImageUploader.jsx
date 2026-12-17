@@ -31,6 +31,7 @@ const STATES = { IDLE: "idle", VALIDATING: "validating", CROPPING: "cropping", U
 export default function AdminImageUploader({
     label, value, onChange, preset = "banner_horizontal_desktop",
     description = "", error = "", required = false, showAspectLabel = true, full = false,
+    onBusyChange = (_busy) => {},
 }) {
     const uid = useId();
     const inputRef = useRef(null);
@@ -67,6 +68,7 @@ export default function AdminImageUploader({
         try {
             const folder = PRESET_FOLDERS[preset] || "misc";
             const { file_url } = await base44.integrations.Core.UploadFile({ file, folder });
+            if (typeof file_url !== "string" || !file_url.trim()) throw new Error("Imagem sem URL.");
             onChange(file_url);
             setStatus(STATES.DONE);
         } catch (e) {
@@ -78,6 +80,7 @@ export default function AdminImageUploader({
 
     const handleFile = useCallback(async (file) => {
         setErrorMsg("");
+        setPendingFile(null);
         setStatus(STATES.VALIDATING);
 
         const validation = validateImageFile(file);
@@ -119,6 +122,7 @@ export default function AdminImageUploader({
     const handleCropCancel = useCallback(() => {
         setShowCropper(false);
         setPendingFile(null);
+        setErrorMsg("");
         setStatus(value ? STATES.DONE : STATES.IDLE);
     }, [value]);
 
@@ -157,7 +161,10 @@ export default function AdminImageUploader({
         setShowRemoveConfirm(false);
     };
 
-    const isBusy = status === STATES.UPLOADING || status === STATES.VALIDATING || status === STATES.CROPPING;
+    const isBusy = showCropper || status === STATES.UPLOADING || status === STATES.VALIDATING || status === STATES.CROPPING;
+    useEffect(() => {
+        onBusyChange(isBusy);
+    }, [isBusy, onBusyChange]);
     const hasImage = !!value;
     const aspectStr = formatAspectRatio(presetData.aspect);
 
@@ -176,7 +183,7 @@ export default function AdminImageUploader({
             )}
 
             {/* --- Attached state --- */}
-            {hasImage && status !== STATES.ERROR && (
+            {hasImage && (
                 <div className="rounded-lg border border-border overflow-hidden bg-bone">
                     {/* Preview */}
                     <div className="relative bg-muted" style={{ aspectRatio: String(presetData.aspect), maxHeight: "200px" }}>
@@ -221,13 +228,14 @@ export default function AdminImageUploader({
             )}
 
             {/* --- Error state --- */}
-            {status === STATES.ERROR && !hasImage && (
+            {status === STATES.ERROR && (
                 <div
                     className="rounded-lg border-2 border-rose/30 bg-rose/5 p-4 text-center"
                     style={{ minHeight: "100px" }}
                 >
                     <AlertCircle className="w-6 h-6 text-rose-ink mx-auto mb-2" strokeWidth={1.5} />
-                    <p className="text-xs text-rose-ink mb-3">{errorMsg || "Não foi possível enviar a imagem."}</p>
+                    <p role="alert" className="text-xs text-rose-ink mb-3">{errorMsg || "Não foi possível enviar a imagem."}</p>
+                    {hasImage && <p className="text-xs text-muted-foreground mb-2">A imagem anterior foi mantida.</p>}
                     <button type="button" onClick={handleRetry}
                         className="text-[10px] uppercase tracking-[0.1em] px-4 py-1.5 border border-rose/40 text-rose-ink rounded hover:bg-rose/10 transition-colors">
                         Tentar novamente

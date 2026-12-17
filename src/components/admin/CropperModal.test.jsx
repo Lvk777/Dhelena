@@ -3,6 +3,7 @@ import React from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import CropperModal from './CropperModal';
+import * as Dialog from '@radix-ui/react-dialog';
 
 vi.mock('react-easy-crop', () => ({ default: function FakeCropper({ onCropComplete }) {
     React.useEffect(() => { onCropComplete(null, { x: 0, y: 0, width: 10, height: 10 }); }, [onCropComplete]);
@@ -28,7 +29,7 @@ test('places accessible actions in body even inside an overflow-hidden animated 
     const result = render(<div className="overflow-hidden" style={{ transform: 'translateY(0)' }}><input aria-label="Nome do produto" defaultValue="Vestido" />
         <CropperModal imageFile={file} preset={preset} onCancel={onCancel} onConfirm={onConfirm} /></div>);
     const dialog = screen.getByRole('dialog');
-    expect(dialog.parentElement.parentElement).toBe(document.body);
+    expect(dialog.parentElement).toBe(document.body);
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Usar imagem' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Fechar recorte' })).toBeTruthy();
@@ -40,7 +41,7 @@ test('places accessible actions in body even inside an overflow-hidden animated 
     fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }));
     expect(onCancel).toHaveBeenCalledOnce();
     expect(onConfirm).not.toHaveBeenCalled();
-    expect(result.getByRole('textbox', { name: 'Nome do produto' }).value).toBe('Vestido');
+    expect(result.getByLabelText('Nome do produto').value).toBe('Vestido');
 });
 
 test('keeps confirmation single-flight and permits retry after upload failure', async () => {
@@ -53,4 +54,29 @@ test('keeps confirmation single-flight and permits retry after upload failure', 
     expect(onConfirm).toHaveBeenCalledTimes(1);
     fireEvent.click(button);
     await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
+});
+
+test('nested Radix cropper owns focus and pointer layer inside category editor', async () => {
+    const onConfirm = vi.fn();
+    function Fixture() {
+        const [crop, setCrop] = React.useState(false);
+        return <Dialog.Root open><Dialog.Portal><Dialog.Overlay /><Dialog.Content>
+            <Dialog.Title>Editar categoria</Dialog.Title><Dialog.Description>Dados da categoria</Dialog.Description>
+            <button onClick={() => setCrop(true)}>Trocar foto</button>
+            {crop && <CropperModal imageFile={file} preset={preset} onCancel={() => setCrop(false)}
+                onConfirm={async (...args) => { onConfirm(...args); setCrop(false); }} />}
+        </Dialog.Content></Dialog.Portal></Dialog.Root>;
+    }
+    render(<Fixture />);
+    fireEvent.click(screen.getByRole('button', { name: 'Trocar foto' }));
+    const dialog = screen.getByRole('dialog', { name: 'Ajustar Imagem' });
+    expect(dialog.style.pointerEvents).toBe('auto');
+    const confirm = screen.getByRole('button', { name: 'Usar imagem' });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    confirm.focus();
+    expect(document.activeElement).toBe(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ajustar Imagem' })).toBeNull());
+    expect(onConfirm).toHaveBeenCalledOnce();
+    expect(screen.getByRole('dialog', { name: 'Editar categoria' })).toBeTruthy();
 });

@@ -1,5 +1,5 @@
 import React, { useState, useCallback, useEffect } from "react";
-import { createPortal } from "react-dom";
+import * as Dialog from "@radix-ui/react-dialog";
 import Cropper from "react-easy-crop";
 import { X, ZoomIn, Check, AlertCircle } from "lucide-react";
 import { cropAndResize, computeCropArea, blobToFile, formatAspectRatio, checkImageQuality } from "@/lib/imageProcessor";
@@ -64,12 +64,20 @@ export default function CropperModal({ imageFile, preset, title = "Ajustar Image
         }
     };
 
-    return createPortal(
-        <div role="presentation" className="fixed inset-0 z-[100] flex items-center justify-center bg-charcoal/60 backdrop-blur-sm p-2 sm:p-4">
-            <div role="dialog" aria-modal="true" aria-label={title} className="bg-background border border-border rounded-xl shadow-2xl w-full max-w-lg max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden">
+    // Use the same modal stack as the admin forms. A raw body portal is
+    // outside Radix's focus/pointer layer and cannot be operated in a modal.
+    return (
+        <Dialog.Root open onOpenChange={open => { if (!open && !processingRef.current) onCancel(); }}>
+            <Dialog.Portal>
+                <Dialog.Overlay className="fixed inset-0 z-[100] bg-charcoal/60 backdrop-blur-sm" />
+                <Dialog.Content
+                    onPointerDownOutside={e => e.preventDefault()}
+                    onEscapeKeyDown={e => { if (processingRef.current) e.preventDefault(); }}
+                    className="fixed z-[101] left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 bg-background border border-border rounded-xl shadow-2xl w-[calc(100%_-_1rem)] sm:w-[calc(100%_-_2rem)] max-w-lg max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden">
                 {/* Header */}
                 <div className="flex items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-border shrink-0">
-                    <h2 className="text-sm font-heading tracking-[0.05em]">{title}</h2>
+                    <Dialog.Title className="text-sm font-heading tracking-[0.05em]">{title}</Dialog.Title>
+                    <Dialog.Description className="sr-only">Ajuste o enquadramento e confirme para enviar a foto.</Dialog.Description>
                     <span className="hidden sm:block text-[10px] text-muted-foreground uppercase tracking-[0.12em]">
                         {formatAspectRatio(aspect)} · {targetW}×{targetH}px · WEBP
                     </span>
@@ -139,7 +147,8 @@ export default function CropperModal({ imageFile, preset, title = "Ajustar Image
                             )}
                         </button>
                 </div>
-            </div>
-        </div>, document.body
+                </Dialog.Content>
+            </Dialog.Portal>
+        </Dialog.Root>
     );
 }
