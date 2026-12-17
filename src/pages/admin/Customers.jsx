@@ -6,6 +6,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import * as Dialog from "@radix-ui/react-dialog";
 import { PhysicalSaleForm, PhysicalSalesHistory } from "@/components/admin/PhysicalSalePanel";
+import ManualCustomerActionDialog from "@/components/admin/ManualCustomerActionDialog";
+import { cleanSearch } from "@/components/admin/SearchableSelect";
 
 const blank = () => ({ id: crypto.randomUUID(), full_name: "", email: "", phone: "" });
 
@@ -23,6 +25,8 @@ export default function Customers() {
     const [notice, setNotice] = useState("");
     const [saleCustomer, setSaleCustomer] = useState(null);
     const [historyTarget, setHistoryTarget] = useState(null);
+    const [actionTarget, setActionTarget] = useState(null);
+    const [showArchived, setShowArchived] = useState(false);
     const busy = useRef(false);
     const sequence = useRef(0);
 
@@ -49,14 +53,25 @@ export default function Customers() {
         return () => { sequence.current++; };
     }, [refresh]);
 
-    const customers = [
-        ...users.map(u => ({ ...u, source: "Loja online" })),
-        ...manual.map(u => ({ ...u, source: "Presencial" })),
-    ].sort((a, b) => String(b.created_date || "").localeCompare(String(a.created_date || "")));
-    const clean = value => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-    const term = clean(query.trim());
-    const visible = customers.filter(u => [u.full_name, u.email, u.phone, u.source].some(v => clean(v).includes(term))
-        || (/^\d{3,}$/.test(term) && String(u.phone || "").replace(/\D/g, "").includes(term)));
+    const activeManual = manual.filter(u=>!u.archived_at);
+    const archived = manual.filter(u=>u.archived_at);
+    const links = new Map(activeManual.filter(u=>u.linked_profile_id).map(u=>[u.linked_profile_id,u]));
+    const onlineIds = new Set(users.map(u=>u.id));
+    const customers = (showArchived ? archived.map(u=>({...u,source:"Presencial"})) : [
+        ...users.map(u => ({ ...u, linkedContact:links.get(u.id), source: links.has(u.id) ? "Online + presencial" : "Loja online" })),
+        ...activeManual.filter(u=>!u.linked_profile_id || !onlineIds.has(u.linked_profile_id)).map(u=>({...u,source:"Presencial"})),
+    ]).sort((a,b)=>String(b.created_date || "").localeCompare(String(a.created_date || "")));
+    const term = cleanSearch(query);
+    const visible = customers.filter(u => [u.full_name,u.email,u.phone,u.source,u.linkedContact?.full_name,u.linkedContact?.email,u.linkedContact?.phone].some(v => cleanSearch(v).includes(term))
+        || (/^\d{3,}$/.test(term) && [u.phone,u.linkedContact?.phone].some(phone=>String(phone||"").replace(/\D/g,"").includes(term))));
+    const linkCandidates = users.filter(u=>u.role==="customer" && !links.has(u.id));
+
+    function actionComplete(result,action) {
+        setManual(prev=>prev.map(u=>u.id===result.id?result:u));
+        setActionTarget(null);
+        setNotice({link:"Cadastros vinculados com sucesso.",unlink:"Cadastros desvinculados.",archive:"Cadastro retirado da lista. Pode ser restaurado em Excluídos.",restore:"Cadastro restaurado."}[action]);
+        refresh();
+    }
 
     function begin() {
         setForm(blank());
@@ -106,6 +121,7 @@ export default function Customers() {
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                     <Input aria-label="Buscar clientes" placeholder="Buscar nome, e-mail ou telefone" value={query} onChange={e => setQuery(e.target.value)} className="pl-9 rounded-none" />
                 </div>
+                <Button variant={showArchived?"default":"outline"} className="rounded-none" onClick={()=>setShowArchived(v=>!v)}>{showArchived?"Clientes ativos":`Excluídos (${archived.length})`}</Button>
                 <Button variant="outline" className="rounded-none" onClick={refresh} disabled={loading}>
                     <RefreshCw className={loading ? "animate-spin" : ""} /> Atualizar
                 </Button>
@@ -114,7 +130,7 @@ export default function Customers() {
             {listError && <p role="alert" className="mb-3 text-sm text-destructive">{listError}</p>}
             {loading && !customers.length ? <div className="h-64 bg-background animate-pulse" role="status" aria-label="Carregando clientes" /> : (
                 <>
-                    <p className="text-xs text-muted-foreground mb-3">{visible.length} de {customers.length} clientes{listError ? " (lista parcial)" : ""}</p>
+                    <p className="text-xs text-muted-foreground mb-3">{visible.length} de {customers.length} {showArchived?"cadastros excluídos":"clientes"}{listError ? " (lista parcial)" : ""}</p>
                     {!visible.length ? (
                         <div className="bg-background p-12 text-center"><p className="text-sm text-muted-foreground">{listError ? "Lista indisponível." : query ? "Nenhum cliente encontrado." : "Nenhum cliente cadastrado."}</p></div>
                     ) : (
@@ -124,17 +140,27 @@ export default function Customers() {
                                     <div className="min-w-0">
                                         <p className="font-medium break-words">{u.full_name || "—"}</p>
                                         <span className="inline-block mt-1 text-[11px] text-muted-foreground">{u.source}</span>
+                                        {u.linkedContact && <p className="text-xs text-muted-foreground mt-1 break-words">Presencial: {u.linkedContact.full_name}{u.linkedContact.email ? " · "+u.linkedContact.email : ""}{u.linkedContact.phone ? " · "+u.linkedContact.phone : ""}</p>}
+                                        {u.linked_profile_id && !u.linkedContact && <p className="text-xs text-muted-foreground">Vínculo existente</p>}
                                     </div>
                                     <p className="min-w-0 break-words text-muted-foreground">{u.email || "Sem e-mail"}</p>
                                     <p className="text-muted-foreground font-numeric">{u.phone || "Sem telefone"}</p>
                                     <p className="text-xs text-muted-foreground font-numeric">{u.created_date ? new Date(u.created_date).toLocaleDateString("pt-BR") : "—"}</p>
-                                <div className="flex flex-wrap gap-2 sm:col-span-full"><Button size="sm" variant="outline" onClick={() => setSaleCustomer(u)}>Registrar venda</Button><Button size="sm" variant="ghost" onClick={() => setHistoryTarget({ customer: u })}>Histórico presencial</Button></div>
+                                <div className="flex flex-wrap gap-2 sm:col-span-full">
+                                    {showArchived ? <Button size="sm" variant="outline" disabled={!available||loading} onClick={()=>setActionTarget({action:"restore",contact:u})}>Restaurar</Button> : <>
+                                        <Button size="sm" variant="outline" disabled={!!u.linked_profile_id} onClick={() => setSaleCustomer(u)}>Registrar venda</Button>
+                                        {u.source==="Presencial" && !u.linked_profile_id && <><Button size="sm" variant="outline" disabled={!available||loading} onClick={()=>setActionTarget({action:"link",contact:u})}>Vincular cliente online</Button><Button size="sm" variant="ghost" disabled={!available||loading} className="text-destructive" onClick={()=>setActionTarget({action:"archive",contact:u})}>Excluir cadastro</Button></>}
+                                        {(u.linkedContact||u.linked_profile_id) && <Button size="sm" variant="outline" disabled={!available||loading} onClick={()=>setActionTarget({action:"unlink",contact:u.linkedContact||u})}>Desvincular</Button>}
+                                    </>}
+                                    <Button size="sm" variant="ghost" onClick={() => setHistoryTarget({customer:u})}>Histórico presencial</Button>
+                                </div>
                                 </div>
                             ))}
                         </div>
                     )}
                 </>
             )}
+            {actionTarget && <ManualCustomerActionDialog {...actionTarget} profiles={linkCandidates} close={()=>setActionTarget(null)} onSaved={actionComplete} />}
             {saleCustomer && <PhysicalSaleForm customer={saleCustomer} close={() => setSaleCustomer(null)} onSaved={() => {
                 setNotice("Venda presencial registrada e estoque atualizado.");
                 setHistoryTarget({ customer: saleCustomer }); setSaleCustomer(null);

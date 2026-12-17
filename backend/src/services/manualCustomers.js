@@ -1,4 +1,4 @@
-const columns = 'id, full_name, email, phone, created_at AS created_date';
+const columns = 'id, full_name, email, phone, created_at AS created_date, linked_profile_id, linked_at, archived_at';
 const invalid = (message, status = 400) => Object.assign(new Error(message), { status });
 
 export function normalizeManualCustomer(body) {
@@ -61,4 +61,58 @@ export async function createManualCustomer(db, body, adminId) {
     } finally {
         client.release();
     }
+}
+
+const validId = id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
+
+// A reversible administrative association, not a merge of accounts or sales rows.
+export async function changeManualCustomer(db, id, body, adminId) {
+    if (!validId(id) || !body || typeof body !== 'object' || Array.isArray(body)
+        || !['link','unlink','archive','restore'].includes(body.action)) throw invalid('Ação de cadastro inválida.');
+    const action = body.action;
+    if ((action === 'link' || action === 'unlink') && !validId(body.profile_id)) throw invalid('Selecione o cliente online.');
+    if (action === 'link' && body.confirm_same_customer !== true) throw invalid('Confirme que os cadastros são da mesma pessoa.');
+    const client = await db.connect();
+    try {
+        await client.query('BEGIN');
+        await client.query("SET LOCAL lock_timeout = '5s'");
+        const prior = (await client.query(`SELECT ${columns} FROM public.manual_customers WHERE id=$1 FOR UPDATE`,[id])).rows[0];
+        if (!prior) throw invalid('Cadastro presencial não encontrado.',404);
+        let changed = false;
+        if (action === 'link') {
+            if (prior.archived_at) throw invalid('Restaure o cadastro antes de vinculá-lo.',409);
+            if (prior.linked_profile_id && prior.linked_profile_id !== body.profile_id) throw invalid('O cadastro já está vinculado. Desvincule primeiro.',409);
+            const target = (await client.query("SELECT id FROM public.profiles WHERE id=$1 AND role='customer' FOR SHARE",[body.profile_id])).rows[0];
+            if (!target) throw invalid('Cliente online não encontrado.',404);
+            if (!prior.linked_profile_id) {
+                await client.query('UPDATE public.manual_customers SET linked_profile_id=$1,linked_at=now(),linked_by=$2 WHERE id=$3',[target.id,adminId,id]);
+                changed = true;
+            }
+        } else if (action === 'unlink') {
+            if (prior.linked_profile_id && prior.linked_profile_id !== body.profile_id) throw invalid('O vínculo mudou. Atualize a lista.',409);
+            if (prior.linked_profile_id) {
+                await client.query('UPDATE public.manual_customers SET linked_profile_id=NULL,linked_at=NULL,linked_by=NULL WHERE id=$1',[id]);
+                changed = true;
+            }
+        } else if (action === 'archive') {
+            if (prior.linked_profile_id) throw invalid('Desvincule o cliente online antes de excluir este cadastro presencial.',409);
+            if (!prior.archived_at) {
+                await client.query('UPDATE public.manual_customers SET archived_at=now(),archived_by=$1 WHERE id=$2',[adminId,id]);
+                changed = true;
+            }
+        } else if (prior.archived_at) {
+            await client.query('UPDATE public.manual_customers SET archived_at=NULL,archived_by=NULL WHERE id=$1',[id]);
+            changed = true;
+        }
+        if (changed) await client.query('INSERT INTO audit_logs (admin_id,action,entity_type,entity_id,changes) VALUES ($1,$2,$3,$4,$5)',
+            [adminId,'customer.manual_'+action,'manual_customer',id,JSON.stringify(action==='link'||action==='unlink'?{ profile_id:body.profile_id }:{})]);
+        const result = (await client.query(`SELECT ${columns} FROM public.manual_customers WHERE id=$1`,[id])).rows[0];
+        await client.query('COMMIT');
+        return result;
+    } catch (error) {
+        await client.query('ROLLBACK');
+        if (error.code === '23505') throw invalid('Este cliente online já está vinculado a outro cadastro presencial.',409);
+        if (['40P01','40001','55P03'].includes(error.code)) throw invalid('O cadastro está sendo atualizado. Tente novamente.',409);
+        throw error;
+    } finally { client.release(); }
 }

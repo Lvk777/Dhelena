@@ -90,7 +90,7 @@ export async function createPhysicalSale(db, body, adminId) {
             return { sale: await getSale(client, request.id), created: false };
         }
         const customerSql = request.customer_type === 'manual'
-            ? 'SELECT id,full_name FROM public.manual_customers WHERE id=$1 FOR SHARE'
+            ? 'SELECT id,full_name FROM public.manual_customers WHERE id=$1 AND archived_at IS NULL AND linked_profile_id IS NULL FOR SHARE'
             : "SELECT id,full_name,email FROM profiles WHERE id=$1 AND role='customer' FOR SHARE";
         const customer = (await client.query(customerSql, [request.customer_id])).rows[0];
         if (!customer) throw fail('Cliente não encontrado.', 404);
@@ -176,7 +176,9 @@ export async function listPhysicalSales(db, query) {
     if (query.customer_id || query.customer_type) {
         if (!uuid(query.customer_id) || typeof query.customer_type !== 'string' || !Object.hasOwn(sourceFields, query.customer_type)) throw fail('Cliente inválido.');
         params.push(query.customer_id);
-        where = ` WHERE s.${sourceFields[query.customer_type]}=$1`;
+        where = query.customer_type === 'online'
+            ? ' WHERE (s.profile_id=$1 OR s.manual_customer_id IN (SELECT id FROM public.manual_customers WHERE linked_profile_id=$1))'
+            : ' WHERE s.manual_customer_id=$1';
     }
     const page = Number(query.page || 1);
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000) throw fail('Página inválida.');

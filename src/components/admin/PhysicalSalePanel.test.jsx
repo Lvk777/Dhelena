@@ -10,8 +10,10 @@ const product={id:'p1',name:'Bolsa Teste',status:'published',price:25,colors:[{i
 beforeEach(()=>{vi.resetAllMocks();base44.entities.Product.list.mockResolvedValue([product]);});
 afterEach(cleanup);
 async function fill() {
-    await screen.findByRole('option',{name:/Bolsa Teste/});
-    fireEvent.change(screen.getByLabelText('Produto'),{target:{value:'p1'}});
+    await waitFor(()=>expect(screen.getByRole('combobox',{name:'Produto'}).disabled).toBe(false));
+    fireEvent.focus(screen.getByRole('combobox',{name:'Produto'}));
+    fireEvent.change(screen.getByRole('combobox',{name:'Produto'}),{target:{value:'bolsa'}});
+    fireEvent.click(await screen.findByRole('option',{name:/Bolsa Teste/}));
     fireEvent.change(screen.getByLabelText('Cor'),{target:{value:'blue'}});
     fireEvent.change(screen.getByLabelText('Tamanho'),{target:{value:'Mini'}});
     fireEvent.change(screen.getByLabelText('Quantidade'),{target:{value:'2'}});
@@ -43,4 +45,19 @@ test('cancellation requires explicit stock decision and external refund confirma
     fireEvent.click(screen.getByLabelText(/Não, manter/));
     fireEvent.click(screen.getByRole('button',{name:'Confirmar cancelamento'}));
     await waitFor(()=>expect(base44.custom.cancelPhysicalSale).toHaveBeenCalledWith('sale',{reason:'Produto não retornou',restore_stock:false,refund_confirmed:true}));
+});
+
+test('product dropdown supports typing SKU or color, no match and keyboard selection',async()=>{
+    base44.entities.Product.list.mockResolvedValue([{...product,sku:'BL-123'},{...product,id:'p2',name:'Vestido Amarelo',sku:'VE-002',colors:[{id:'yellow',name:'Amarelo',stock:{Mini:1}}]}]);
+    render(<PhysicalSaleForm customer={customer} close={vi.fn()} onSaved={vi.fn()}/>);
+    const picker=screen.getByRole('combobox',{name:'Produto'});
+    await waitFor(()=>expect(picker.disabled).toBe(false));
+    fireEvent.focus(picker); fireEvent.change(picker,{target:{value:'inexistente'}});
+    expect(screen.getByText('Nenhum produto encontrado.')).toBeTruthy();
+    fireEvent.change(picker,{target:{value:'BL-123'}});
+    expect(screen.getAllByRole('option',{name:/Bolsa Teste/})).toHaveLength(1);
+    expect(screen.queryByRole('option',{name:/Vestido Amarelo/})).toBeNull();
+    fireEvent.keyDown(picker,{key:'Enter'});
+    expect(picker.value).toMatch(/Bolsa Teste/);
+    expect(screen.getByRole('option',{name:'Azul'})).toBeTruthy();
 });
