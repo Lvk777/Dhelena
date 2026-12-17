@@ -62,7 +62,7 @@ export default function Categories() {
                                 </div>
                                 <p className="text-[11px] text-muted-foreground truncate">/{c.slug}</p>
                                 <div className="flex gap-1 mt-2">
-                                    <button onClick={() => setEditing(c)} className="p-1.5 hover:bg-muted rounded transition-colors"><Pencil className="w-4 h-4" strokeWidth={1.25} /></button>
+                                    <button aria-label={`Editar categoria ${c.name}`} onClick={() => setEditing(c)} className="p-1.5 hover:bg-muted rounded transition-colors"><Pencil className="w-4 h-4" strokeWidth={1.25} /></button>
                                     <button onClick={() => setDeleteTarget(c)} className="p-1.5 hover:bg-muted rounded transition-colors text-rose-ink"><Trash2 className="w-4 h-4" strokeWidth={1.25} /></button>
                                 </div>
                             </div>
@@ -95,6 +95,7 @@ function CategoryForm({ item, onClose, onSaved }) {
     const [slugEdited, setSlugEdited] = useState(!!item.slug);
     const [saving, setSaving] = useState(false);
     const [saveError, setSaveError] = useState("");
+    const [imageBusy, setImageBusy] = useState(false);
     const [errors, setErrors] = useState(/** @type {Record<string, any>} */ ({}));
     const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -105,6 +106,7 @@ function CategoryForm({ item, onClose, onSaved }) {
     const onSlugChange = (v) => { set("slug", slugify(v)); setSlugEdited(true); };
 
     const save = async () => {
+        if (saving || imageBusy) return;
         const e = {};
         if (!form.name.trim()) e.name = "Informe o nome da categoria";
         setErrors(e);
@@ -114,7 +116,13 @@ function CategoryForm({ item, onClose, onSaved }) {
         const slug = form.slug || slugify(form.name);
         try {
             if (item.id) {
-                await base44.entities.Category.update(item.id, { ...form, slug });
+                // Save only changed fields, so replacing the photo does not
+                // rewrite category metadata or invalidate an existing slug.
+                const data = { ...form, slug };
+                const initial = { name: item.name || "", slug: item.slug || "", image: item.image || "",
+                    description: item.description || "", status: item.status || "active", sort_order: item.sort_order || 0 };
+                const changes = Object.fromEntries(Object.entries(data).filter(([key, value]) => value !== initial[key]));
+                if (Object.keys(changes).length) await base44.entities.Category.update(item.id, changes);
                 await logAdminAction("category_update", "Category", item.id, form.name, "Categoria atualizada");
             } else {
                 const newCat = await base44.entities.Category.create({ ...form, slug });
@@ -127,6 +135,7 @@ function CategoryForm({ item, onClose, onSaved }) {
     return (
         <AdminModal
             open
+            busy={saving || imageBusy}
             onClose={onClose}
             title={`${item.id ? "Editar" : "Nova"} categoria`}
             subtitle="Organize seus produtos em categorias para facilitar a navegação"
@@ -134,8 +143,8 @@ function CategoryForm({ item, onClose, onSaved }) {
             icon={FolderTree}
             footer={
                 <>
-                    <button onClick={onClose} className="btn-ghost">Cancelar</button>
-                    <button onClick={save} disabled={saving} className="btn-gold">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : "Salvar categoria"}</button>
+                    <button onClick={onClose} disabled={saving || imageBusy} className="btn-ghost">Cancelar</button>
+                    <button onClick={save} disabled={saving || imageBusy} className="btn-gold">{saving ? <Loader2 className="w-4 h-4 animate-spin" /> : imageBusy ? "Aguarde a imagem" : "Salvar categoria"}</button>
                 </>
             }
         >
@@ -146,7 +155,7 @@ function CategoryForm({ item, onClose, onSaved }) {
                     <AdminInput label="Slug (URL)" value={form.slug} onChange={onSlugChange} description="Gerado automaticamente a partir do nome" placeholder="auto" mono />
                 </AdminFormSection>
                 <AdminFormSection title="Imagem" description="Imagem de destaque da categoria (proporção 3:4)">
-                    <AdminImageUploader label="Imagem da categoria" preset="category_image" value={form.image} onChange={(v) => set("image", v)} full />
+                    <AdminImageUploader label="Imagem da categoria" preset="category_image" value={form.image} onChange={(v) => set("image", v)} onBusyChange={setImageBusy} full />
                 </AdminFormSection>
                 <AdminFormSection title="Detalhes">
                     <AdminTextarea label="Descrição" value={form.description} onChange={(v) => set("description", v)} rows={2} placeholder="Descrição opcional da categoria" full />
