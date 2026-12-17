@@ -4,6 +4,7 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatBRL, stockFor } from "@/data/products";
+import SearchableSelect from "./SearchableSelect";
 
 const methods = { pix: "Pix", dinheiro: "Dinheiro", credito: "Cartão de crédito", debito: "Cartão de débito" };
 const money = cents => formatBRL(Number(cents) / 100);
@@ -117,9 +118,13 @@ export function PhysicalSaleForm({ customer, close, onSaved }) {
                 <div className="flex items-center justify-between gap-2"><h3 className="font-medium">Produtos</h3><Button type="button" size="sm" variant="outline" disabled={loading} onClick={() => { setItems([]); setProduct(""); setColor(""); setSize(""); load(); }}>Atualizar catálogo e limpar seleção</Button></div>
                 {loading && <p role="status" className="text-sm">Carregando catálogo...</p>}
                 {catalogError && <p role="alert" className="text-sm text-destructive">{catalogError}</p>}
-                <label className="block text-sm space-y-1">Produto
-                    <select aria-label="Produto" className={selectClass} value={productId} disabled={loading || !!catalogError} onChange={e => { setProduct(e.target.value); setColor(""); setSize(""); }}><option value="">Selecione</option>{products.map(p => <option key={p.id} value={p.id}>{p.name} — {formatBRL(p.sale_price || p.price)}</option>)}</select>
-                </label>
+                <SearchableSelect label="Produto" placeholder="Digite o nome ou SKU do produto"
+                    value={productId} disabled={locked || loading || !!catalogError}
+                    onChange={id => { setProduct(id); setColor(""); setSize(""); }}
+                    options={products.map(p => ({value:p.id,label:p.name + " — " + formatBRL(p.sale_price || p.price),
+                        detail:[p.sku ? "SKU: " + p.sku : null,(p.colors || []).map(c=>c.name).join(", ")].filter(Boolean).join(" · "),
+                        search:[p.sku,p.category,...(p.colors || []).map(c=>c.name)].filter(Boolean).join(" ")}))}
+                    emptyText="Nenhum produto encontrado." />
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     <label className="text-sm space-y-1">Cor<select aria-label="Cor" className={selectClass} value={colorId} onChange={e => { setColor(e.target.value); setSize(""); }} disabled={!product}><option value="">Selecione</option>{colors.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
                     <label className="text-sm space-y-1">Tamanho<select aria-label="Tamanho" className={selectClass} value={size} onChange={e => setSize(e.target.value)} disabled={!colorId}><option value="">Selecione</option>{sizes.map(s => <option key={s} value={s}>{s} ({stockFor(product, colorId, s)} disp.)</option>)}</select></label>

@@ -8,7 +8,7 @@ import { base44 } from '@/api/base44Client';
 
 vi.mock('@/api/base44Client', () => ({ base44: { entities: {
     User: { list: vi.fn() },
-    ManualCustomer: { list: vi.fn(), create: vi.fn() },
+    ManualCustomer: { list: vi.fn(), create: vi.fn(), update: vi.fn() },
 } } }));
 beforeEach(() => {
     vi.resetAllMocks();
@@ -62,4 +62,46 @@ test('failed manual load preserves online list and disables creation', async () 
     await waitFor(() => expect(screen.getByText('Cliente Online')).toBeTruthy());
     expect(screen.getByRole('alert')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Novo cliente' }).disabled).toBe(true);
+});
+
+test('manually associates a physical contact with a matching online customer after confirmation', async () => {
+    const contact={id:'manual-1',full_name:'Contato presencial',phone:'11999991234'};
+    base44.entities.ManualCustomer.list.mockResolvedValue([contact]);
+    base44.entities.ManualCustomer.update.mockImplementation(async (id,data)=>{
+        const linked={...contact,linked_profile_id:data.profile_id};
+        base44.entities.ManualCustomer.list.mockResolvedValue([linked]); return linked;
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button',{name:'Vincular cliente online'}));
+    const picker=screen.getByRole('combobox',{name:'Cliente online'});
+    fireEvent.focus(picker); fireEvent.change(picker,{target:{value:'online@example.test'}});
+    fireEvent.click(await screen.findByRole('option',{name:/Cliente Online/}));
+    expect(screen.getByRole('button',{name:'Vincular cadastros'}).disabled).toBe(true);
+    fireEvent.click(screen.getByLabelText('Confirmo que são a mesma pessoa.'));
+    fireEvent.click(screen.getByRole('button',{name:'Vincular cadastros'}));
+    await waitFor(()=>expect(screen.getByText('Online + presencial')).toBeTruthy());
+    expect(base44.entities.ManualCustomer.update).toHaveBeenCalledWith('manual-1',{action:'link',profile_id:'1',confirm_same_customer:true});
+    expect(screen.queryByRole('button',{name:'Vincular cliente online'})).toBeNull();
+    expect(screen.getByRole('button',{name:'Desvincular'})).toBeTruthy();
+    expect(screen.getByText(/Presencial: Contato presencial/)).toBeTruthy();
+});
+test('excludes and restores a physical contact without deleting its history', async () => {
+    const contact={id:'manual-test',full_name:'Teste'};
+    base44.entities.ManualCustomer.list.mockResolvedValue([contact]);
+    base44.entities.ManualCustomer.update.mockImplementation(async (id,data)=>{
+        const updated={...contact,archived_at:data.action==='archive'?'2026-12-17T12:00:00Z':null};
+        base44.entities.ManualCustomer.list.mockResolvedValue([updated]);return updated;
+    });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button',{name:'Excluir cadastro'}));
+    fireEvent.click(screen.getByRole('dialog').querySelector('button[type=submit]'));
+    await waitFor(()=>expect(screen.queryByText('Teste',{exact:true})).toBeNull());
+    expect(screen.getByText('Cliente Online')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Excluídos (1)'}));
+    expect(screen.getByText('Teste',{exact:true})).toBeTruthy();
+    fireEvent.click(screen.getByRole('button',{name:'Restaurar',exact:true}));
+    fireEvent.click(screen.getByRole('button',{name:'Restaurar cadastro'}));
+    await waitFor(()=>expect(screen.queryByText('Teste',{exact:true})).toBeNull());
+    fireEvent.click(screen.getByRole('button',{name:'Clientes ativos'}));
+    expect(screen.getByText('Teste',{exact:true})).toBeTruthy();
 });

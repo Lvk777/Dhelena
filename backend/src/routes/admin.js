@@ -5,7 +5,7 @@ import { notificationSchemaReady, transactionalEmailCutover } from '../services/
 import { orderEmailReadiness } from '../services/orderEmail.js';
 import { readAdminAccess, changeAdminAccess } from '../services/adminAccess.js';
 import { readLaunchSummary } from '../services/launchSummary.js';
-import { listManualCustomers, createManualCustomer } from '../services/manualCustomers.js';
+import { listManualCustomers, createManualCustomer, changeManualCustomer } from '../services/manualCustomers.js';
 import { listPhysicalSales, createPhysicalSale, cancelPhysicalSale } from '../services/physicalSales.js';
 
 const router = Router();
@@ -50,6 +50,13 @@ router.post('/admin/manual-customers', auth, requireAdmin, async (req, res, next
         res.set('Cache-Control', 'no-store');
         const result = await createManualCustomer(pool, req.body, req.user.id);
         res.status(result.created ? 201 : 200).json(result.customer);
+    } catch (error) { next(error); }
+});
+
+router.patch('/admin/manual-customers/:id', auth, requireAdmin, async (req, res, next) => {
+    try {
+        res.set('Cache-Control','no-store');
+        res.json(await changeManualCustomer(pool,req.params.id,req.body,req.user.id));
     } catch (error) { next(error); }
 });
 
